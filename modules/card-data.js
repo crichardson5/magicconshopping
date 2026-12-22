@@ -1,4 +1,5 @@
 // Shared validation for scratch, pasted lists, JSON, and single-card additions.
+export const priorities = ['Must Have', 'High', 'Normal', 'Opportunistic'];
 export const COLOR_ORDER = ['W', 'U', 'B', 'R', 'G'];
 
 export function normalizeCards(input, { allowEmpty = false } = {}) {
@@ -32,12 +33,12 @@ export function normalizeCards(input, { allowEmpty = false } = {}) {
     if (collectorNumber.length > 30 || (collectorNumber && !setCode)) throw Error('Collector number requires a set code (card ' + (index + 1) + ').');
     if (scryfallId && !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(scryfallId)) throw Error('Invalid Scryfall ID.');
     
-    const finish = String(entry.finish ?? '').trim().toLowerCase();
-    if (finish && !['nonfoil', 'foil', 'etched'].includes(finish)) {
-      throw Error('Invalid finish at card ' + (index + 1));
-    }
+    const raw = entry.finish ?? '';
+    const priority = entry.priority ?? 'Normal';
+    if (typeof raw !== 'string' || raw.length > 100 || !priorities.includes(priority)) throw Error('Invalid finish or priority.');
+    const finish = /^(nonfoil|foil|etched|confetti)$/i.test(raw.trim()) ? raw.trim().toLowerCase() : raw.trim();
 
-    return { name, deck, qty, note, colorIdentity: identity === null ? null : COLOR_ORDER.filter(c => identity.includes(c)), setCode, collectorNumber, scryfallId, finish};
+    return { name, deck, qty, note, colorIdentity: identity === null ? null : COLOR_ORDER.filter(c => identity.includes(c)), setCode, collectorNumber, scryfallId, finish, priority};
   });
 }
 
@@ -60,10 +61,13 @@ export function parseDecklist(text) {
     const quantity = line.match(/^(\d+)\s*x?\s+(.+)$/i);
     if (quantity) { qty = Number(quantity[1]); name = quantity[2]; }
     else if (/^[\d+\-]/.test(line)) error = 'Malformed quantity. Correct this entry or explicitly remove it.';
-    let note = '';
-    if (/\s+\*F\*$/i.test(name)) { note = 'Foil preferred'; name = name.replace(/\s+\*F\*$/i, ''); }
+    let finish = '';
+    name = name.replace(/\s+\*(F|E|NF|FOIL|ETCHED|NONFOIL|CONFETTI)\*$/i, (_, token) => {
+      finish = ({f:'foil',e:'etched',nf:'nonfoil'})[token.toLowerCase()] || token.toLowerCase();
+      return '';
+    });
     const printing = name.match(/^(.+?)\s+\(([a-z0-9]{2,10})\)(?:\s+([^\s]+))?$/i);
-    const card = { name: printing ? printing[1].trim() : name.trim(), qty, deck, note,
+    const card = { name: printing ? printing[1].trim() : name.trim(), qty, deck, finish,
       setCode: printing ? printing[2].toLowerCase() : '', collectorNumber: printing?.[3] || '', colorIdentity: null };
     try { normalizeCards([card]); } catch (e) { error = e.message; }
     rows.push({ card, error, line: index + 1, raw, validation: 'pending' });
@@ -84,7 +88,7 @@ export function mergeDuplicates(cards) {
       card.setCode, 
       card.collectorNumber, 
       card.scryfallId, 
-      card.finish
+      card.finish, card.priority
     ]);
 
     const existing = merged.get(key);

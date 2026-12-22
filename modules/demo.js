@@ -1,0 +1,92 @@
+export function demo() {
+  const second = new URLSearchParams(location.search).get('shopper') === '2';
+  const user = {
+    id: second ? 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb' : 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+    email: second ? 'River' : 'Ash',
+  };
+  const bus = new BroadcastChannel('wishclaw-demo');
+  const original = window.fetch.bind(window);
+  window.fetch = (input, options) => {
+    const url = new URL(input, location.href);
+    if (url.hostname === 'api.scryfall.com') return original('/sample' + url.pathname + url.search, options);
+    return original(input, options);
+  };
+  async function send(request) {
+    try {
+      const result = await original('/demo/' + (request.rpc || request.table), {
+        method: 'POST',
+        body: JSON.stringify({ ...request, user: user.id }),
+      }).then((r) => r.json());
+      if (!result.error && (request.action || (request.rpc && request.rpc !== 'shopping_snapshot')))
+        bus.postMessage(request.table || 'shopping_lists');
+      return result;
+    } catch (error) {
+      return { error };
+    }
+  }
+  return {
+    auth: {
+      onAuthStateChange(fn) {
+        queueMicrotask(() => fn('INITIAL_SESSION', { user }));
+      },
+      signOut() {
+        location.reload();
+        return {};
+      },
+    },
+    rpc: (rpc, args) => send({ rpc, args }),
+    from(table) {
+      const query = { table, filters: {} };
+      return {
+        select() {
+          return this;
+        },
+        order() {
+          return this;
+        },
+        eq(k, v) {
+          query.filters[k] = v;
+          return this;
+        },
+        delete() {
+          query.action = 'delete';
+          return this;
+        },
+        update(values) {
+          Object.assign(query, { action: 'update', values });
+          return this;
+        },
+        upsert(values) {
+          Object.assign(query, { action: 'profile', values });
+          return this;
+        },
+        single() {
+          return send({ ...query, single: true });
+        },
+        maybeSingle() {
+          return this.single();
+        },
+        then(resolve, reject) {
+          return send(query).then(resolve, reject);
+        },
+      };
+    },
+    channel() {
+      const callbacks = {};
+      return {
+        on(_, config, fn) {
+          callbacks[config.table] = fn;
+          return this;
+        },
+        subscribe(fn) {
+          bus.onmessage = (e) => callbacks[e.data]?.();
+          window.addEventListener('offline', () => fn('CLOSED'));
+          fn('SUBSCRIBED');
+        },
+      };
+    },
+    removeChannel() {
+      bus.onmessage = null;
+    },
+  };
+}

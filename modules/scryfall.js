@@ -77,7 +77,7 @@ export async function validateCards(rows, progress = () => {}) {
   for (let offset = 0; offset < output.length; offset += 75) {
     const batch = output.slice(offset, offset + 75);
     try {
-      const identifiers = batch.map(({ card }) => card.setCode && card.collectorNumber
+      const identifiers = batch.map(({ card }) => card.scryfallId ? {id:card.scryfallId} : card.setCode && card.collectorNumber
         ? { set: card.setCode, collector_number: card.collectorNumber }
         : { name: card.name, ...(card.setCode ? { set: card.setCode } : {}) });
       const result = await request('cards/collection', {
@@ -85,12 +85,14 @@ export async function validateCards(rows, progress = () => {}) {
       });
       for (const row of batch) {
         const match = (result.data || []).find(card => sameName(card, row.card.name) &&
+          (!row.card.collectorNumber || matchesFinish(card,row.card.finish)) &&
+          (!row.card.scryfallId || card.id === row.card.scryfallId) &&
           (!row.card.setCode || card.set === row.card.setCode) &&
           (!row.card.collectorNumber || card.collector_number === row.card.collectorNumber));
         row.validation = match ? 'valid' : 'invalid';
         row.error = match ? '' : 'Unrecognized name or printing. Correct it, remove it, or explicitly allow unverified entries.';
         if (match) row.card = { ...row.card, name: match.name, colorIdentity: match.color_identity,
-          scryfallId: row.card.setCode ? match.id : null };
+          scryfallId: row.card.scryfallId || (row.card.collectorNumber ? match.id : null) };
       }
     } catch (error) {
       for (const row of output.slice(offset)) { row.validation = 'unverified'; row.error = error.message; }
@@ -100,4 +102,11 @@ export async function validateCards(rows, progress = () => {}) {
     progress(Math.min(offset + 75, output.length), output.length);
   }
   return output;
+}
+
+export function matchesFinish(printing, finish) {
+  if (!finish) return true;
+  if (finish !== 'confetti') return printing.finishes?.includes(finish);
+  return printing.finishes?.includes('foil') &&
+    [...(printing.frame_effects || []), ...(printing.promo_types || [])].some(effect => /confetti/i.test(effect));
 }

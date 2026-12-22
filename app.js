@@ -1,11 +1,9 @@
+import {matchesFinish} from './modules/scryfall.js';
 import { setupListTools } from './modules/list-tools.js';
 import { listRepository } from './modules/list-repository.js';
-// Supabase client and application state
-import {
-  createClient
-} from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-const supabase = createClient('https://upscvtjtksacfnwknehi.supabase.co',
-  'sb_publishable_5i23AiICA5WL6NMHBo1U3g_EGNJ2Qw8');
+import {backup, priorities, priorityOptions, remaining} from './modules/shopping.js';
+import {backend} from './modules/backend.js';
+const supabase = await backend();
 const $ = id => document.getElementById(id);
 const money = n => '$' + Number(n).toFixed(2);
 const colorOrder = ['W', 'U', 'B', 'R', 'G'];
@@ -20,11 +18,27 @@ let user = null,
   lists = [],
   activeId = null,
   items = [],
-  cardRows = [],
   channel = null,
   hostedLists = [];
 let generation = 0,
   syncing = false;
+let ready = false, selection = 0, historyRows = [], connected = false;
+$('priorityFilter').innerHTML += priorityOptions();
+$('cardPriority').innerHTML = priorityOptions('Normal');
+$('priorityFilter').onchange = render;
+
+function selectList(id) {
+  if (id === activeId && ready) return;
+  ++selection;
+  activeId = id;
+  items = [];
+  historyRows = [];
+  ready = false;
+  $('lastRefresh').textContent = '';
+  $('addCardDialog').close();
+  $('receiptDialog').close();
+  render();
+}
 let recoveryMode = false;
 
 // Authentication display helpers
@@ -92,10 +106,10 @@ async function loadLists(preferredId = activeId) {
     'created_at', {
       ascending: true
     });
-  if (error) throw error;
   if (request !== listRequest || epoch !== generation) return;
+  if (error) throw error;
   lists = data || [];
-  activeId = lists.find(l => l.id === preferredId)?.id || lists[0]?.id || null;
+  selectList(lists.find(l => l.id === preferredId)?.id || lists[0]?.id || null);
   $('activeList').innerHTML = lists.length ? lists.map(l =>
       `<option value="${html(l.id)}">${html(l.name)}</option>`).join('') :
     '<option value="">No shared lists yet</option>';
@@ -108,27 +122,60 @@ async function loadItems() {
   const requestedId = activeId;
   const requestId = ++itemRequest;
   const sessionGeneration = generation;
-  if (!requestedId) {
-    items = [];
+  syncMessage('Refreshing…');
+  message('Refreshing checklist…');
+  const current = () => requestedId === activeId && requestId === itemRequest && sessionGeneration === generation;
+  try {
+    const {data,error} = requestedId
+      ? await supabase.rpc('shopping_snapshot',{p_list_id:requestedId})
+      : await supabase.from('purchase_history').select('*');
+    if (!current()) return;
+    if (error || !data) throw error || Error('List no longer available.');
+    const rows=requestedId ? data.items : [];
+    if (rows.some(i=>i.list_id!==requestedId)) throw Error('Unexpected list data.');
+    items=rows;
+    historyRows=requestedId ? data.history : data;
+    ready=Boolean(requestedId);
     render();
-    message('No shared lists yet. Use + Create List to begin.');
-    return;
+    $('lastRefresh').textContent='Refreshed '+new Date().toLocaleTimeString();
+    syncMessage(connected ? 'Live' : 'Manual refresh');
+    message(ready ? items.length+' items in '+activeList().name : 'Create a list to begin.');
+  } catch(error) {
+    if(!current()) return;
+    ready=false;
+    syncMessage('Refresh failed');
+    message('Refresh failed. Retry with Refresh. '+error.message);
+    render();
   }
-  const {
-    data,
-    error
-  } = await supabase.from('shopping_list_items').select('*').eq('list_id', requestedId).order(
-    'position', {
-      ascending: true
-    }).range(0, 999);
-  if (error) throw error;
-  if (requestedId !== activeId || requestId !== itemRequest || sessionGeneration !== generation) return;
-  items = data || [];
-  render();
-  message(
-    `${items.length} items loaded from ${activeList()?.name}. Changes sync across both accounts.`
-    );
 }
+
+function priorityControl(item) {
+  return `<select class="priority rank${priorities.indexOf(item.priority)}" aria-label="Priority for ${html(item.item_name)}" data-priority="${html(item.id)}" ${pendingItems.has(item.id)||!ready?'disabled':''}>${priorityOptions(item.priority)}</select>`;
+}
+
+function receipt(item){
+  return html([item.quantity+' × '+item.item_name,item.set_code,item.collector_number,item.finish,item.vendor,
+    item.price_paid!=null ? money(item.price_paid)+' paid each' : item.estimated_price!=null ? money(item.estimated_price)+' est. each' : 'Price unknown'].filter(Boolean).join(' · '));
+}
+function renderLedger(){
+  const purchased=items.filter(i=>i.purchased);
+  $('purchasedTitle').textContent='Purchased ('+purchased.length+')';
+  $('purchases').innerHTML=purchased.map(i=>`<div class="receipt"><label><input type="checkbox" checked data-undo="${html(i.id)}" ${pendingItems.has(i.id)||!ready?'disabled':''}> ${receipt(i)}</label>
+    ${acquisition(i)}<small data-clock="${html(i.id)}">${remaining(i)}</small><button type="button" class="secondary" data-receipt="${html(i.id)}" ${pendingItems.has(i.id)||!ready?'disabled':''}>Edit receipt</button></div>`).join('') || '<p>No purchases on this list.</p>';
+  let spent=0;
+  $('historyRows').innerHTML=historyRows.map(h=>{
+    const i=h.snapshot;
+    if (!h.undone_at && !h.restored) spent+=Number(i.price_paid||0)*i.quantity;
+    const buyer=h.buyer || i.imported?.user_id || i.purchased_by || 'Unknown buyer';
+    return `<div class="receipt"><strong>${html(h.list_name)} ${h.undone_at?'· Undone':''} ${h.restored?'· Imported (unverified)':''}</strong>
+    <div>${receipt(i)}</div><small>${html(buyer)} · ${i.purchased_at?html(new Date(i.purchased_at).toLocaleString()):'Date unknown'}</small></div>`;
+  }).join('') || 'No history yet.';
+  $('spent').textContent=money(spent)+' paid across lists · excludes imports, estimates and reversals';
+}
+setInterval(()=>document.querySelectorAll('[data-clock]').forEach(el=>{
+  const item=items.find(i=>i.id===el.dataset.clock);
+  if(item) el.textContent=remaining(item);
+}),60000);
 
 // Card rendering, sorting, and totals
 function colorLabel(row) {
@@ -144,12 +191,14 @@ function colorKey(row) {
 }
 
 function render() {
-  $('addCard').disabled = !approved || !activeId;
-  const cards = items.filter(x => x.item_type === 'card'),
-    extras = items.filter(x => x.item_type !== 'card');
+  for(const id of ['addCard','save','export','removeList','load']) $(id).disabled=!approved||!ready||(['save','export'].includes(id)&&(syncing||pendingItems.size>0))||(id==='load'&&syncing);
+  renderLedger();
   const mode = $('sortOrder').value;
-
-
+  const filter=$('priorityFilter').value;
+  const outstanding=items.filter(i=>!i.purchased && (!filter||i.priority===filter));
+  const cards=outstanding.filter(i=>i.item_type==='card'), extras=outstanding.filter(i=>i.item_type!=='card');
+  const rank=(a,b)=>priorities.indexOf(a.priority)-priorities.indexOf(b.priority);
+  if(mode==='priority') extras.sort(rank);
   cards.sort((a, b) => { //sorts cards
     const nameDifference = a.item_name.localeCompare(b.item_name);
 
@@ -158,6 +207,7 @@ function render() {
     const colorDifference = colorKey(a).localeCompare(colorKey(b));
 
     switch (mode) {
+      case 'priority': return rank(a,b)||nameDifference;
       case 'alpha':
         return nameDifference;
       case 'color':
@@ -213,17 +263,21 @@ function render() {
   tbody.innerHTML = cards.length
     ? cards.map(card => {
 
-        const url = card.set_code && card.collector_number
+        const url = card.scryfall_id && !card.collector_number
+          ? 'https://scryfall.com/card/'+encodeURIComponent(card.scryfall_id)
+          : card.set_code && card.collector_number
           ? `https://scryfall.com/card/${encodeURIComponent(card.set_code.toLowerCase())}/${encodeURIComponent(card.collector_number)}`
           : 'https://scryfall.com/search?q=' + encodeURIComponent(`!"${card.item_name}"`);
         
         const purchased = card.purchased ? 'checked' : '';
-        const pending = pendingItems.has(card.id) ? 'disabled' : '';
+        const pending = pendingItems.has(card.id) || !ready ? 'disabled' : '';
         const searchText = `${card.deck} ${card.item_name} ${card.notes || ''}`.toLowerCase();
 
         const notes = card.notes ? `<small>${html(card.notes)}</small>` : '';
 
-        const printing = card.set_code
+        const printing = card.scryfall_id && !card.collector_number
+          ? `<small>Printing: ${html(card.scryfall_id)} · ${html(card.finish)}</small>`
+          : card.set_code
           ? `<small>Requested printing: ${html(card.set_code.toUpperCase())} ${html(card.collector_number || '')}${card.finish ? ` · ${html(card.finish)}` : ''}</small>`
           : card.finish
             ? `<small>Preferred finish: ${html(card.finish)}</small>`
@@ -234,20 +288,20 @@ function render() {
           <tr data-id="${html(card.id)}" data-search="${html(searchText)}" class="${purchased}">
             <td><input class="check" type="checkbox" ${purchased} ${pending} aria-label="Bought ${html(card.item_name)}"></td>
             <td>${Number(card.quantity)}</td>
-            <td><a class="name" href="${html(url)}" target="_blank" rel="noopener">${html(card.item_name)}</a>${notes}${printing}${acquisition(card)}</td>
+            <td><a class="name" href="${html(url)}" target="_blank" rel="noopener">${html(card.item_name)}</a>${priorityControl(card)}${notes}${printing}${acquisition(card)}</td>
             <td>${html(card.deck || 'Unassigned')}</td>
             <td class="identity">${html(colorLabel(card))}</td>
             <td class="price"><span class="estimate">${card.estimated_price != null ? money(card.estimated_price) : '—'}</span><small><a href="${html(url)}" target="_blank" rel="noopener">View printings</a></small></td>
             <td><button type="button" class="danger delete-item" ${pending} aria-label="Remove ${html(card.item_name)}">Remove</button></td>
           </tr>
         `;
-      }).join('') : '<tr><td colspan="7" class="muted">This list has no cards.</td></tr>';
+      }).join('') : '<tr><td colspan="7" class="muted">No outstanding cards in this view.</td></tr>';
 
 
   $('otherSection').hidden = !extras.length;
   
   $('extraRows').innerHTML = extras.map(e =>
-    `<div class="extra" data-id="${html(e.id)}"><label><input class="extra-check" type="checkbox" ${e.purchased?'checked':''} ${pendingItems.has(e.id)?'disabled':''}> ${html(e.item_name)}</label>${acquisition(e)}</div>`
+    `<div class="extra" data-id="${html(e.id)}"><label><input class="extra-check" type="checkbox" ${e.purchased?'checked':''} ${pendingItems.has(e.id)||!ready?'disabled':''}> ${html(e.item_name)}</label>${priorityControl(e)}</div>`
     ).join('');
   
   const query = $('search').value.toLowerCase().trim();
@@ -272,6 +326,7 @@ function totals() {
 // Item updates and live synchronization
 function acquisition(item) {
   if (!item.purchased) return '';
+  if (item.imported) return '<small>Imported · unverified · '+html(item.imported.buyer||item.imported.user_id||'Unknown buyer')+' · '+html(item.purchased_at ? new Date(item.purchased_at).toLocaleString() : 'Date unknown')+'</small>';
   const name = item.purchased_by ? (profiles.get(item.purchased_by) || 'Checklist member') : null;
   const label = name ? 'Acquired — marked by ' + name : item.purchased_at
     ? 'Acquired — purchaser no longer available' : 'Acquired — legacy acquisition (purchaser unknown)';
@@ -313,26 +368,28 @@ async function loadProfiles() {
 }
 
 async function patchItem(id, changes) {
-  if (!approved || pendingItems.has(id)) return;
+  const item = items.find(i=>i.id===id && i.list_id===activeId);
+  if (!approved || !ready || !item || pendingItems.has(id)) return;
+  const token=selection;
+  const before={...item};
+  Object.assign(item, changes);
+  if(changes.purchased) item.purchased_by=user.id;
   const epoch = generation;
   const listId = activeId;
   pendingItems.add(id);
   render();
   syncMessage('Saving…');
   try {
-    const { data, error } = await supabase.from('shopping_list_items').update(changes)
-      .eq('id', id).eq('list_id', listId).select().single();
+    const { error } = await supabase.from('shopping_list_items').update(changes)
+      .eq('id', id).eq('list_id', listId).eq('updated_at',before.updated_at).select().single();
     if (error) throw error;
     if (epoch !== generation) return;
-    if (activeId === listId) {
-      const index = items.findIndex(item => item.id === id);
-      if (index >= 0) items[index] = data;
-    }
-    syncMessage('Live');
+    if (selection===token) await loadItems();
   } catch (error) {
-    if (epoch === generation) {
-      message('Save failed: ' + error.message);
-      syncMessage('Save failed');
+    if(epoch===generation && token===selection) {
+      Object.assign(item,before);
+      await loadItems();
+      if(token===selection) message('Save failed: '+error.message);
     }
   } finally {
     pendingItems.delete(id);
@@ -340,30 +397,34 @@ async function patchItem(id, changes) {
   }
 }
 
-function realtime() {
-  if (channel) supabase.removeChannel(channel);
-  channel = supabase.channel('shopping-change-' + user.id)
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'wishclaw_profiles' },
-      () => loadProfiles().catch(error => message('Profile refresh failed: ' + error.message)))
-    .on('postgres_changes', {
-      event: '*',
-      schema: 'public',
-      table: 'shopping_list_items'
-    }, p => {
-      if (p.eventType === 'DELETE' || p.new?.list_id === activeId || p.old?.list_id === activeId)
-        loadItems().catch(e => message('Sync error: ' + e.message));
-    })
-    .on('postgres_changes', {
-      event: '*',
-      schema: 'public',
-      table: 'shopping_lists'
-    }, () => loadLists(activeId).catch(e => message('List refresh failed: ' + e.message)))
-    .subscribe(s => {
-      if (s === 'SUBSCRIBED') syncMessage('Live');
-      else if (s === 'CHANNEL_ERROR' || s === 'TIMED_OUT') syncMessage(
-        'Sync disconnected — refresh to retry');
-    });
+async function refresh(){
+  if(!approved)return;
+  syncMessage('Refreshing…');
+  const token=selection;
+  try { await Promise.all([loadLists(),loadProfiles()]); }
+  catch(e){ if(token===selection){syncMessage('Refresh failed');message(e.message);} }
 }
+function realtime() {
+  connected=false;
+  if(channel) supabase.removeChannel(channel);
+  const stream=channel=supabase.channel('shopping-change-'+user.id+'-'+Date.now());
+  for(const table of ['wishclaw_profiles','shopping_list_items','shopping_lists']){
+    stream.on('postgres_changes',{event:'*',schema:'public',table},()=>{
+      if(channel!==stream)return;
+      if(table==='shopping_list_items') loadItems(); else refresh();
+    });
+  }
+  stream.subscribe(status=>{
+    if(channel!==stream)return;
+    connected=status==='SUBSCRIBED';
+    if(connected) refresh();
+    else syncMessage('Disconnected · refresh to retry');
+  });
+}
+$('refresh').onclick=()=>{if(approved&&!connected)realtime();refresh()};
+window.addEventListener('offline',()=>{connected=false;syncMessage('Offline')});
+window.addEventListener('online',()=> $('refresh').click());
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
 
 // Account sessions and authentication events
 async function handleSession(session) {
@@ -371,6 +432,10 @@ async function handleSession(session) {
   const next = session?.user || null;
   if (user?.id === next?.id) return;
   const epoch = ++generation;
+  ready=false;
+  connected=false;
+  lists=[];
+  selectList(null);
   user = next;
   approved = false;
   profiles.clear();
@@ -398,6 +463,7 @@ async function handleSession(session) {
     } = await supabase.from('checklist_members').select('user_id').eq('user_id', user.id)
       .maybeSingle();
     if (error) throw error;
+    if(epoch!==generation)return;
     if (!data) {
       $('app').hidden = true;
       $('authPanel').hidden = false;
@@ -408,12 +474,14 @@ async function handleSession(session) {
     }
     if (epoch !== generation) return;
     approved = true;
+    $('app').hidden=false;
     await loadLists();
     if (epoch !== generation) return;
     $('app').hidden = false;
     await loadProfiles().catch(error => message('Display names unavailable: ' + error.message + '. Apply the list-management migration.'));
     if (epoch === generation && approved) realtime();
   } catch (e) {
+    if(epoch!==generation)return;
     message('Could not load lists: ' + e.message);
     syncMessage('Error');
   }
@@ -500,9 +568,7 @@ $('newPasswordForm').addEventListener('submit', async e => {
   }
 });
 $('signOut').onclick = async () => {
-  const {
-    error
-  } = await supabase.auth.signOut();
+  const {error} = await supabase.auth.signOut();
   if (error) message(error.message);
 };
 supabase.auth.onAuthStateChange((event, session) => {
@@ -537,7 +603,7 @@ if (urlParams.has('error_description')) {
 // Checklist controls
 $('activeList').addEventListener('change', async e => {
   ++listRequest;
-  activeId = e.target.value || null;
+  selectList(e.target.value || null);
   $('removeList').hidden = !activeList() || activeList()?.created_by !== user.id;
   await loadItems().catch(error => message('Could not load list: ' + error.message));
 });
@@ -551,10 +617,32 @@ $('cardRows').addEventListener('change', e => {
 });
 $('extraRows').addEventListener('change', e => {
   const r = e.target.closest('[data-id]');
-  if (r) patchItem(r.dataset.id, {
+  if (r && e.target.matches('.extra-check')) patchItem(r.dataset.id, {
     purchased: e.target.checked
   });
 });
+$('app').addEventListener('change',({target})=>{
+  if(target.dataset.priority)patchItem(target.dataset.priority,{priority:target.value});
+  if(target.dataset.undo)patchItem(target.dataset.undo,{purchased:false});
+});
+$('purchases').onclick=({target})=>{
+  const item=items.find(i=>i.id===target.dataset.receipt && i.purchased);
+  if(!item || !ready)return;
+  $('receiptName').textContent=item.item_name;
+  $('paid').value=item.price_paid??'';
+  $('vendor').value=item.vendor??'';
+  $('receiptForm').onsubmit=event=>{
+    event.preventDefault();
+    $('receiptDialog').close();
+    if(!items.some(i=>i.id===item.id && i.updated_at===item.updated_at && i.purchased)){
+      message('This purchase changed. Reopen the receipt.');
+      return;
+    }
+    patchItem(item.id,{price_paid:$('paid').value===''?null:Number($('paid').value),vendor:$('vendor').value.trim()||null});
+  };
+  $('receiptDialog').showModal();
+};
+$('closeReceipt').onclick=()=>$('receiptDialog').close();
 $('sortOrder').onchange = render;
 $('search').oninput = () => {
   const q = $('search').value.toLowerCase().trim();
@@ -565,18 +653,21 @@ $('search').oninput = () => {
 $('cardRows').addEventListener('click', async event => {
   const button = event.target.closest('.delete-item');
   const row = button?.closest('tr[data-id]');
-  if (!row || !approved || pendingItems.has(row.dataset.id)) return;
+  if (!row || !ready || !approved || pendingItems.has(row.dataset.id)) return;
   const item = items.find(value => value.id === row.dataset.id);
   if (!item || !confirm('Remove “' + item.item_name + '” from this shared list? This affects everyone.')) return;
   const epoch = generation;
+  const token=selection;
   pendingItems.add(item.id);
   render();
   try {
-    await repository.remove(item.list_id, item.id);
-    if (epoch !== generation) return;
-    items = items.filter(value => value.id !== item.id);
+    if(!ready || item.list_id!==activeId)return;
+    await repository.remove(activeId, item.id, item.updated_at);
+    if(token!==selection)return;
+    await loadItems();
+    if (epoch !== generation || selection!==token || !ready) return;
     message('Card removed.');
-  } catch (error) { if (epoch === generation) message('Remove failed: ' + error.message); }
+  } catch (error) { if (epoch === generation && selection===token) message('Remove failed: ' + error.message); }
   finally { pendingItems.delete(item.id); if (epoch === generation) render(); }
 });
 
@@ -603,15 +694,15 @@ async function importList(raw, suggestedName) {
 }
 $('removeList').onclick = async () => {
   const list = activeList();
-  if (!list || list.created_by !== user?.id) return;
+  const token=selection;
+  if (!ready || !list || list.created_by !== user?.id) return;
   if (!confirm(
-      `Permanently delete “${list.name}” and all its purchases? This affects everyone.`))
+      `Permanently delete “${list.name}” and its active items? Purchase history will remain. This affects everyone.`))
 return;
-  const {
-    error
-  } = await supabase.from('shopping_lists').delete().eq('id', list.id);
+  const {error} = await supabase.from('shopping_lists').delete().eq('id', list.id).eq('created_by',user.id).select().single();
+  if(token!==selection)return;
   if (error) message('Delete failed: ' + error.message);
-  else await loadLists(null);
+  else { selectList(null); await loadLists(null).catch(e=>message(e.message)); }
 };
 
 // Hosted JSON list catalog
@@ -639,6 +730,7 @@ async function loadHostedLists() {
 }
 $('hostedListSelect').onchange = e => $('loadHostedList').disabled = !e.target.value;
 $('loadHostedList').onclick = async () => {
+  const epoch=generation;
   const index = Number($('hostedListSelect').value),
     entry = hostedLists[index];
   if (!entry) return;
@@ -647,7 +739,8 @@ $('loadHostedList').onclick = async () => {
       cache: 'no-cache'
     });
     if (!response.ok) throw Error('HTTP ' + response.status);
-    await importList(await response.json(), entry.name);
+    const data=await response.json();
+    if(epoch===generation)await importList(data, entry.name);
   } catch (e) {
     message('Could not import hosted list: ' + e.message);
   }
@@ -668,18 +761,17 @@ function download(name, contents, type) {
     a.remove()
   }, 1000);
 }
-$('save').onclick = () => download((activeList()?.name || 'MagicCon') + '-backup.json', JSON
-  .stringify({
-    name: activeList()?.name,
-    items
-  }, null, 2), 'application/json');
+$('save').onclick = () => {
+  if(ready&&!syncing&&!pendingItems.size)download(activeList().name+'-backup.json',JSON.stringify(backup(activeList(),items,historyRows),null,2),'application/json');
+};
 $('export').onclick = () => {
+  if(!ready||syncing||pendingItems.size)return;
   const esc = x => '"' + String(x ?? '').replace(/"/g, '""') + '"';
   const data = [
-    ['List', 'Deck', 'Qty', 'Item', 'Notes', 'Bought', 'Scryfall estimate each', 'Paid each']
+    ['List', 'Deck', 'Qty', 'Item', 'Notes', 'Bought', 'Scryfall estimate each', 'Paid each','Finish','Set','Number','Scryfall ID','Priority']
   ];
   items.forEach(x => data.push([activeList()?.name, x.deck, x.quantity, x.item_name, x.notes, x
-    .purchased, x.estimated_price, x.price_paid
+    .purchased, x.estimated_price, x.price_paid,x.finish,x.set_code,x.collector_number,x.scryfall_id,x.priority
   ]));
   download((activeList()?.name || 'MagicCon') + '.csv', data.map(r => r.map(esc).join(',')).join(
     '\r\n'), 'text/csv');
@@ -704,71 +796,17 @@ function batchItems(array, size) {
 }
 
 
-async function priceExactPrinting(item) {
-  const set = encodeURIComponent(item.set_code);
-  const number = encodeURIComponent(item.collector_number);
-
-  const response = await fetch(
-    `https://api.scryfall.com/cards/${set}/${number}`,
-    { headers: { Accept: 'application/json' } }
-  );
-
-  if (!response.ok) {
-    throw Error(`Could not retrieve ${item.item_name} (${item.set_code} #${item.collector_number}).`);
-  }
-
-  const printing = await response.json();
-
-  const names = [
-    printing.name,
-    ...(printing.card_faces || []).map(face => face.name)
-  ];
-
-  if (!names.some(name => name.toLowerCase() === item.item_name.toLowerCase())) {
-    throw Error('Saved printing does not match the card name.');
-  }
-
-  if (item.scryfall_id && printing.id !== item.scryfall_id) {
-    throw Error('Saved Scryfall ID does not match the requested printing.');
-  }
-
-  if (printing.digital || !printing.games?.includes('paper')) {
-    throw Error('Requested printing is not a paper card.');
-  }
-
-  const fieldByFinish = {
-    nonfoil: 'usd',
-    foil: 'usd_foil',
-    etched: 'usd_etched'
-  };
-
-  const fields = item.finish
-    ? [fieldByFinish[item.finish]]
-    : ['usd', 'usd_foil', 'usd_etched'];
-
-  const prices = fields
-    .map(field => Number(printing.prices?.[field]))
-    .filter(price => Number.isFinite(price) && price > 0);
-
-  return {
-    price: prices.length ? Math.min(...prices) : null,
-    colorIdentity: printing.color_identity
-  };
-}
-
-
 async function loadPrices() {
-  if (syncing) return;
-
+  if(syncing||!ready)return;
+  const token=selection;
   syncing = true;
-  $('load').disabled = true;
+  render();
 
   const listId = activeId;
   const epoch = generation;
 
   const cards = items.filter(card =>
-    card.item_type === 'card' &&
-    (card.estimated_price == null || !Array.isArray(card.color_identity))
+    card.item_type === 'card'
   );
 
   let updated = 0;
@@ -777,14 +815,14 @@ async function loadPrices() {
   let rateLimited = false;
 
   const stillActive = () =>
-    activeId === listId && generation === epoch;
+    token===selection && activeId === listId && generation === epoch;
 
   // Apply the existing request delay to all Scryfall calls.
   async function scryfallRequest(url) {
     if (requests > 0) await wait(SCRYFALL_REQUEST_DELAY);
     requests++;
 
-    const response = await fetch(url, {
+    const response = await fetch(url, {signal:AbortSignal.timeout(20000),
       headers: { Accept: 'application/json' }
     });
 
@@ -803,11 +841,11 @@ async function loadPrices() {
   function getPreference(card) {
     const notes = (card.notes || '').toLowerCase();
 
-    const finish = card.finish ||
+    const finish = card.finish?.toLowerCase() ||
       (notes.includes('confetti') ? 'confetti' :
        notes.includes('nonfoil') ? 'nonfoil' :
        notes.includes('etched') ? 'etched' :
-       notes.includes('foil') ? 'foil' : 'nonfoil');
+       notes.includes('foil') ? 'foil' : '');
 
     const secretLair = /\bsecret lair\b|\bsld\b/i.test(notes);
 
@@ -842,19 +880,6 @@ async function loadPrices() {
     ].some(value => value.toLowerCase() === name.toLowerCase());
   }
 
-  function matchesFinish(printing, finish) {
-    if (finish === 'confetti') {
-      return printing.finishes?.includes('foil') &&
-        /confetti/i.test([
-          printing.frame_effects?.join(' '),
-          printing.promo_types?.join(' '),
-          printing.full_art ? 'full art' : ''
-        ].join(' '));
-    }
-
-    return !finish || printing.finishes?.includes(finish);
-  }
-
   function getResult(printing, finish) {
     return {
       price: getPrice(printing, finish),
@@ -877,15 +902,16 @@ async function loadPrices() {
       changes.color_identity = result.colorIdentity;
     }
 
-    if (!Object.keys(changes).length) {
+    if (result.price == null) {
       unavailable++;
       return;
     }
 
-    const { data, error } = await supabase
+    const { error } = await supabase
       .from('shopping_list_items')
       .update(changes)
       .eq('id', card.id)
+      .eq('updated_at',card.updated_at)
       .eq('list_id', listId)
       .select()
       .single();
@@ -898,21 +924,21 @@ async function loadPrices() {
 
     if (!stillActive()) return;
 
-    const index = items.findIndex(item => item.id === card.id);
-    if (index >= 0) items[index] = data;
+    const local=items.find(item=>item.id===card.id && item.updated_at===card.updated_at);
+    if(local)Object.assign(local,changes);
 
     updated++;
   }
 
   // Exact printings are handled individually.
   const exactCards = cards.filter(card =>
-    card.set_code && card.collector_number
+    card.scryfall_id || (card.set_code && card.collector_number)
   );
 
   // Everything else uses the existing batched search.
   // Set-only requests are restricted to their requested set.
   const flexibleCards = cards.filter(card =>
-    !(card.set_code && card.collector_number)
+    !card.scryfall_id && !(card.set_code && card.collector_number)
   );
 
   const groups = new Map();
@@ -962,7 +988,7 @@ async function loadPrices() {
         const number = encodeURIComponent(card.collector_number);
 
         const printing = await scryfallRequest(
-          `https://api.scryfall.com/cards/${set}/${number}`
+          `https://api.scryfall.com/cards/${card.scryfall_id || set+'/'+number}`
         );
 
         if (!stillActive()) break;
@@ -973,7 +999,7 @@ async function loadPrices() {
           continue;
         }
 
-        if (card.scryfall_id && printing.id !== card.scryfall_id) {
+        if ((card.scryfall_id && printing.id !== card.scryfall_id) || (card.set_code && printing.set!==card.set_code) || (card.collector_number && printing.collector_number!==card.collector_number)) {
           unavailable++;
           console.warn('Printing ID mismatch:', card.item_name);
           continue;
@@ -1056,6 +1082,7 @@ async function loadPrices() {
           for (const printing of data.data || []) {
             if (!printing.games?.includes('paper') || printing.digital) continue;
 
+            if(batch.setCode && batch.setCode!==printing.set)continue;
             const name = batch.names.find(candidate =>
               matchesName(printing, candidate)
             );
@@ -1129,7 +1156,11 @@ async function loadPrices() {
     }
   } finally {
     syncing = false;
-    $('load').disabled = false;
+    if(stillActive()){
+      const summary=$('status').textContent;
+      await loadItems();
+      if(stillActive() && ready)message(summary);
+    }
     render();
   }
 }
@@ -1138,25 +1169,30 @@ async function loadPrices() {
 const listTools = setupListTools({
   canWrite: () => approved && Boolean(user),
   activeId: () => activeId,
-  async create(name, cards) {
+  async create(name, cards, restore) {
     if (!approved) throw Error('Approved membership required.');
     const epoch = generation;
-    const id = await repository.create(name, cards);
+    const token=selection;
+    const id = restore ? await repository.restore(name,restore) : await repository.create(name, cards);
+    if(token!==selection)return;
     if (epoch !== generation) return;
-    activeId = id;
+
     try {
       await loadLists(id);
-      message('Created “' + name + '”. Everyone can see it now.');
+      if(activeId===id && ready)message(restore?'Restored list opened.':'Created “' + name + '”. Everyone can see it now.');
     } catch (error) { message('List created, but refresh failed. Reload the page: ' + error.message); }
   },
   async add(listId, card, merge) {
     if (!approved) throw Error('Approved membership required.');
     const epoch = generation;
+    if(!ready||activeId!==listId)throw Error('List changed.');
+    const token=selection;
     await repository.add(listId, card, merge);
     if (epoch !== generation) return;
     try {
-      if (activeId === listId) await loadItems();
-      message('Card added to the shared list.');
+      if(token!==selection)return;
+      await loadItems();
+      if(token===selection&&ready)message('Card added to the shared list.');
     } catch (error) { message('Card added, but refresh failed. Reload the page: ' + error.message); }
   }
 });
