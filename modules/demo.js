@@ -18,7 +18,7 @@ export function demo() {
         body: JSON.stringify({ ...request, user: user.id }),
       }).then((r) => r.json());
       if (!result.error && (request.action || (request.rpc && request.rpc !== 'shopping_snapshot')))
-        bus.postMessage(request.table || 'shopping_lists');
+        bus.postMessage(request.table || (request.rpc==='shop_purchase' ? 'shopping_list_items' : 'shopping_lists'));
       return result;
     } catch (error) {
       return { error };

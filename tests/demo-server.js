@@ -35,6 +35,7 @@ async function run(tx, { user, rpc, args, table, action, filters, values, single
   if (rpc) {
     const params = new Map([
       ['shopping_snapshot', ['p_list_id']],
+      ['shop_purchase', ['p_actor','p_operation','p_request']],
       ['create_shopping_list', ['p_name', 'p_cards']],
       ['add_shopping_list_item', ['p_list_id', 'p_card', 'p_merge']],
       ['restore_shopping_list', ['p_name', 'p_backup']],

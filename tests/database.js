@@ -18,7 +18,7 @@ export async function initialize(db) {
  grant select on checklist_members to authenticated;
  create publication supabase_realtime;
  set demo.uid='${alice}';`);
-  for (const file of ['supabase_modular_migration', '20261108_list_management', 'phase1', 'phase2_defaults'])
+  for (const file of ['supabase_modular_migration', '20261108_list_management', 'phase1', 'phase2_defaults', 'phase2_shopping'])
     await db.exec(
       readFileSync('sql/' + file + '.sql', 'utf8').replace('CREATE EXTENSION IF NOT EXISTS pgcrypto;', ''),
     );
