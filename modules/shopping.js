@@ -21,7 +21,6 @@ export function readBackup(raw) {
   if (
     !uuid.test(data.backupId) ||
     !Array.isArray(data.items) ||
-    data.items.length > 500 ||
     !Array.isArray(data.history)
   )
     throw Error('Invalid backup.');

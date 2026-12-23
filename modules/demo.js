@@ -18,7 +18,7 @@ export function demo() {
         body: JSON.stringify({ ...request, user: user.id }),
       }).then((r) => r.json());
       if (!result.error && (request.action || (request.rpc && request.rpc !== 'shopping_snapshot')))
-        bus.postMessage(request.table || 'shopping_lists');
+        bus.postMessage(request.table || (request.rpc==='shop_purchase' ? 'shopping_list_items' : 'shopping_lists'));
       return result;
     } catch (error) {
       return { error };
@@ -27,10 +27,14 @@ export function demo() {
   return {
     auth: {
       onAuthStateChange(fn) {
-        queueMicrotask(() => fn('INITIAL_SESSION', { user }));
+        if(new URLSearchParams(location.search).has('signedOut')){
+          document.getElementById('authPanel').innerHTML =
+            '<p>Signed out of the demo.</p><a href="./">Continue as Ash</a> · <a href="?shopper=2">Continue as River</a>';
+          queueMicrotask(() => fn('INITIAL_SESSION', null));
+        } else queueMicrotask(() => fn('INITIAL_SESSION', { user }));
       },
       signOut() {
-        location.reload();
+        location.replace('?signedOut=1');
         return {};
       },
     },

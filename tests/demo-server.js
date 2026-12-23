@@ -17,7 +17,7 @@ set demo.uid='${alice}';`);
 await db.query("select create_shopping_list('MagicCon weekend',$1)", [JSON.stringify(cards)]);
 await db.exec(`update shopping_list_items set estimated_price=12;
 update shopping_list_items set purchased=true,price_paid=3,vendor='Table 12' where item_name='Counterspell';
-select create_shopping_list('Trade binder','[{"name":"Island"}]');`);
+select create_shopping_list('Trade binder','[{"name":"Island","qty":4}]');`);
 const prints = cards.map((c, i) => ({
   name: c.name,
   id: crypto.randomUUID(),
@@ -35,6 +35,7 @@ async function run(tx, { user, rpc, args, table, action, filters, values, single
   if (rpc) {
     const params = new Map([
       ['shopping_snapshot', ['p_list_id']],
+      ['shop_purchase', ['p_actor','p_operation','p_request']],
       ['create_shopping_list', ['p_name', 'p_cards']],
       ['add_shopping_list_item', ['p_list_id', 'p_card', 'p_merge']],
       ['restore_shopping_list', ['p_name', 'p_backup']],
@@ -138,7 +139,7 @@ createServer(async (req, res) => {
     }
     const file = path === '/' ? 'index.html' : path.slice(1);
     if (
-      !/^(index\.html|styles\.css|app\.js|modules\/[\w-]+\.js|app\/[\w.-]+|card-lists\.json|json\/[\w-]+\.json)$/.test(
+      !/^(sw\.js|index\.html|styles\.css|app\.js|modules\/[\w-]+\.js|app\/[\w.-]+|card-lists\.json|json\/[\w-]+\.json)$/.test(
         file,
       )
     )

@@ -1,3 +1,4 @@
+import {cache,outbox,installShell} from './modules/offline.js';
 import {matchesFinish} from './modules/scryfall.js';
 import { setupListTools } from './modules/list-tools.js';
 import { listRepository } from './modules/list-repository.js';
@@ -36,6 +37,7 @@ function selectList(id) {
   ready = false;
   $('lastRefresh').textContent = '';
   $('addCardDialog').close();
+  $('buyDialog').close();
   $('receiptDialog').close();
   render();
 }
@@ -86,6 +88,162 @@ let itemRequest = 0;
 let listRequest = 0;
 
 // Shared lists and item loading
+let saved, queue=[], draining=false, syncFailure='', cacheWarning='', expires=Infinity, expiryTimer;
+let snapshotFailed=false;
+let shellReady=false, verified=false;
+const online=()=>navigator.onLine && verified;
+const authorized=()=>approved && user && Date.now()<expires;
+const waiting=id=>queue.some(e=>e.request.item===id && !e.conflict);
+const hasPending=()=>queue.some(e=>e.request.list===activeId);
+const shell=installShell().then(()=>{shellReady=true;},()=>{cacheWarning='Offline shell unavailable.';});
+
+function readQueue(){
+  try { queue=outbox(user.id).read(); }
+  catch { syncFailure='Cannot read pending purchases. Check browser storage.'; }
+}
+
+function syncPanel(){
+  const conflicts=queue.filter(e=>e.conflict).length;
+  const pending=queue.length-conflicts;
+  const label=snapshotFailed ? 'Refresh failed' : conflicts ? 'Conflict' : draining ? 'Syncing…' : syncFailure ? 'Sync error' :
+    pending ? 'Pending Sync' : !navigator.onLine ? 'Offline' : connected && verified ? 'Live' : 'Disconnected';
+  syncMessage(label+(!navigator.onLine && label!=='Offline'?' · Offline':''));
+  $('syncState').dataset.state=label;
+  $('refresh').textContent=queue.length||syncFailure||!online()?'Retry sync':'Refresh';
+  const time=saved?.times[activeId];
+  $('lastRefresh').textContent=time?'Last sync '+new Date(time).toLocaleString():'No synced copy';
+  $('offlineNote').textContent=[syncFailure,cacheWarning,!online() ?
+    'Other shoppers may buy the same copies while disconnected. Purchases stay on this device until confirmed.' :
+    shellReady && saved?.complete && !cacheWarning ? 'Available offline on this device' : ''].filter(Boolean).join(' ');
+  $('outbox').innerHTML=queue.map(({id,request:r,title,conflict})=>
+    `<div class="queued"><strong>${conflict?'Conflict':'Pending Sync'} · ${r.kind==='undo'?'Undo ':''}${r.quantity} × ${html(title)}</strong>
+    <small>${html(new Date(r.time).toLocaleString())} · ${r.paid!=null?money(r.paid)+' each · ':''}${html(r.vendor)} ${!conflict&&r.kind==='buy'?' · '+(r.expected-r.quantity)+' left if confirmed':''}</small>
+    ${conflict?`<p>Not recorded. ${conflict.remaining==null?'Item unavailable.':Number(conflict.remaining)+' outstanding at sync.'} Check the list and receipts before recording again.</p>
+    <button class="secondary" data-dismiss="${id}">Dismiss after review</button>`:''}</div>`).join('');
+}
+
+async function persist(){
+  const epoch=generation;
+  try { await cache(user.id,saved); }
+  catch { if(epoch===generation)cacheWarning='Offline copy failed. Check available device space.'; }
+}
+async function preload(){
+  const epoch=generation, request=listRequest;
+  const current=()=>epoch===generation && request===listRequest && online() && authorized();
+  for(const list of lists){
+    if(!current())return;
+    if(list.id===activeId)continue;
+    const before=saved.times[list.id];
+    const {data,error}=await supabase.rpc('shopping_snapshot',{p_list_id:list.id});
+    if(!current())return;
+    if(error||!data){cacheWarning='Some lists could not be cached. Refresh to retry.';break;}
+    if(list.id!==activeId && before===saved.times[list.id]){
+      saved.rows[list.id]=data.items;
+      saved.times[list.id]=Date.now();
+    }
+  }
+  if(!current())return;
+  saved.complete=lists.every(l=>saved.rows[l.id]);
+  await persist();
+  await shell;
+  if(current()){
+    if(!shellReady)cacheWarning='Offline shell unavailable.';
+    syncPanel();
+  }
+}
+
+function enqueue(item,kind,quantity,paid=null,vendor=''){
+  if(!authorized() || !ready || item.list_id!==activeId || waiting(item.id) ||
+    !items.some(i=>i.id===item.id && i.updated_at===item.updated_at)){
+    message('Item changed. Review the latest quantity first.');render();return;
+  }
+  const entry={id:crypto.randomUUID(),title:[item.item_name,item.set_code,item.collector_number,item.finish,activeList().name].filter(Boolean).join(' · '),
+    request:{list:activeId,item:item.id,kind,quantity,expected:item.quantity,version:item.updated_at,
+      paid,vendor,time:new Date().toISOString()}};
+  try { outbox(user.id).save(entry); }
+  catch {syncFailure='Not saved. Free device storage before trying again.';syncPanel();render();return;}
+  readQueue();
+  syncPanel();
+  render();
+  drain();
+}
+
+async function drain(){
+  if(!authorized() || !online() || draining || !queue.some(e=>!e.conflict))return;
+  const epoch=generation, actor=user.id, box=outbox(actor);
+  draining=true;
+  syncFailure='';
+  syncPanel();
+  try {
+    while(epoch===generation && authorized() && online()){
+      const entry=queue.find(e=>!e.conflict);
+      if(!entry)break;
+      const call=supabase.rpc('shop_purchase',{
+        p_operation:entry.id,p_actor:actor,p_request:entry.request
+      });
+      const {data,error}=await (call.abortSignal ? call.abortSignal(AbortSignal.timeout(20000)) : call);
+      if(epoch!==generation || !authorized())return;
+      if(error || !['confirmed','conflict'].includes(data?.status))throw Error('No confirmation');
+      if(data.status==='conflict')box.save({...entry,conflict:data});
+      else box.remove(entry.id);
+      readQueue();
+      await loadItems();
+    }
+  } catch {
+    if(epoch===generation)syncFailure='Purchase not confirmed. Saved on this device. Retry sync.';
+  } finally {
+    if(epoch===generation){
+      draining=false;
+      syncPanel();
+      render();
+    }
+  }
+}
+window.addEventListener('storage',event=>{
+  if(!authorized() || !event.key?.startsWith(outbox(user.id).prefix))return;
+  readQueue();render();syncPanel();
+  if(!event.newValue && online())loadItems();
+});
+$('outbox').onclick=({target})=>{
+  const id=target.dataset.dismiss;
+  if(!authorized()||!queue.some(e=>e.id===id && e.conflict))return;
+  if(!confirm('Remove this rejected request from the device? No purchase will be recorded.'))return;
+  outbox(user.id).remove(id);
+  readQueue();syncPanel();render();
+};
+
+function buy(item){
+  if(!item||item.purchased||waiting(item.id))return;
+  if(item.quantity===1)return enqueue(item,'buy',1);
+  $('buyForm').reset();
+  $('buyTitle').textContent=item.item_name;
+  $('buyInfo').textContent=[item.quantity+' outstanding',item.set_code,item.collector_number,item.finish].filter(Boolean).join(' · ');
+  const count=$('copies');
+  count.max=item.quantity;
+  count.value=1;
+  const summary=()=>{
+    const n=Number(count.value);
+    $('fewer').disabled=n<=1;
+    $('more').disabled=n>=item.quantity;
+    $('buySummary').textContent=count.checkValidity()?
+      (item.quantity-n)+' left'+($('buyPaid').value?' · '+money(n*Number($('buyPaid').value))+' total':''):'Check the quantity';
+    $('buyConfirm').textContent=online()?'Record purchase':'Save offline';
+  };
+  $('buyForm').oninput=summary;
+  $('fewer').onclick=()=>{count.stepDown();summary();};
+  $('more').onclick=()=>{count.stepUp();summary();};
+  $('allCopies').onclick=()=>{count.value=item.quantity;summary();};
+  $('buyCancel').onclick=()=>$('buyDialog').close();
+  $('buyForm').onsubmit=event=>{
+    event.preventDefault();
+    $('buyDialog').close();
+    enqueue(item,'buy',Number(count.value),$('buyPaid').value?Number($('buyPaid').value):null,$('buyVendor').value.trim());
+  };
+  summary();
+  $('buyDialog').showModal();
+}
+
+
 function activeList() {
   return lists.find(x => x.id === activeId);
 }
@@ -102,14 +260,22 @@ async function loadLists(preferredId = activeId) {
   const {
     data,
     error
-  } = await supabase.from('shopping_lists').select('id,name,created_by,created_at').order(
+  } = !online() ? {data:saved.lists} : await supabase.from('shopping_lists').select('id,name,created_by,created_at,is_default').order(
     'created_at', {
       ascending: true
     });
   if (request !== listRequest || epoch !== generation) return;
   if (error) throw error;
   lists = data || [];
-  selectList(lists.find(l => l.id === preferredId)?.id || lists[0]?.id || null);
+  // Keep deliberate switches across refreshes. Start each session on the owner's default.
+  const personal = lists.find(l => l.is_default && l.created_by === user?.id);
+  if(!preferredId && saved.defaultId===(personal?.id||null))preferredId=saved.selected;
+  saved.defaultId=personal?.id||null;
+  saved.lists=lists;
+  for(const id of Object.keys(saved.rows))if(!lists.some(l=>l.id===id)){
+    delete saved.rows[id];delete saved.times[id];
+  }
+  selectList(lists.find(l => l.id === preferredId)?.id || personal?.id || lists[0]?.id || null);
   $('activeList').innerHTML = lists.length ? lists.map(l =>
       `<option value="${html(l.id)}">${html(l.name)}</option>`).join('') :
     '<option value="">No shared lists yet</option>';
@@ -126,31 +292,45 @@ async function loadItems() {
   message('Refreshing checklist…');
   const current = () => requestedId === activeId && requestId === itemRequest && sessionGeneration === generation;
   try {
-    const {data,error} = requestedId
+    const network=online();
+    const {data,error} = !network ? {data:requestedId ? {items:saved.rows[requestedId],history:saved.history} : saved.history} : requestedId
       ? await supabase.rpc('shopping_snapshot',{p_list_id:requestedId})
       : await supabase.from('purchase_history').select('*');
     if (!current()) return;
     if (error || !data) throw error || Error('List no longer available.');
     const rows=requestedId ? data.items : [];
+    if(!rows)throw Error('This list is not available offline.');
     if (rows.some(i=>i.list_id!==requestedId)) throw Error('Unexpected list data.');
     items=rows;
     historyRows=requestedId ? data.history : data;
+    snapshotFailed=false;
     ready=Boolean(requestedId);
+    saved.selected=activeId;
+    if(network){
+      saved.history=historyRows;
+      if(ready){
+        saved.rows[activeId]=structuredClone(items);
+        saved.times[activeId]=Date.now();
+      }
+    }
+    await persist();
+    if(!current())return;
     render();
-    $('lastRefresh').textContent='Refreshed '+new Date().toLocaleTimeString();
-    syncMessage(connected ? 'Live' : 'Manual refresh');
-    message(ready ? items.length+' items in '+activeList().name : 'Create a list to begin.');
+    syncPanel();
+    message(ready ? items.length+(items.length===1?' entry in ':' entries in ')+activeList().name : 'Create a list to begin.');
   } catch(error) {
     if(!current()) return;
     ready=false;
-    syncMessage('Refresh failed');
+    items=[];historyRows=[];
+    snapshotFailed=true;
+    syncPanel();
     message('Refresh failed. Retry with Refresh. '+error.message);
     render();
   }
 }
 
 function priorityControl(item) {
-  return `<select class="priority rank${priorities.indexOf(item.priority)}" aria-label="Priority for ${html(item.item_name)}" data-priority="${html(item.id)}" ${pendingItems.has(item.id)||!ready?'disabled':''}>${priorityOptions(item.priority)}</select>`;
+  return `<select class="priority rank${priorities.indexOf(item.priority)}" aria-label="Priority for ${html(item.item_name)}" data-priority="${html(item.id)}" ${pendingItems.has(item.id)||waiting(item.id)||!online()||!ready?'disabled':''}>${priorityOptions(item.priority)}</select>`;
 }
 
 function receipt(item){
@@ -160,8 +340,8 @@ function receipt(item){
 function renderLedger(){
   const purchased=items.filter(i=>i.purchased);
   $('purchasedTitle').textContent='Purchased ('+purchased.length+')';
-  $('purchases').innerHTML=purchased.map(i=>`<div class="receipt"><label><input type="checkbox" checked data-undo="${html(i.id)}" ${pendingItems.has(i.id)||!ready?'disabled':''}> ${receipt(i)}</label>
-    ${acquisition(i)}<small data-clock="${html(i.id)}">${remaining(i)}</small><button type="button" class="secondary" data-receipt="${html(i.id)}" ${pendingItems.has(i.id)||!ready?'disabled':''}>Edit receipt</button></div>`).join('') || '<p>No purchases on this list.</p>';
+  $('purchases').innerHTML=purchased.map(i=>`<div class="receipt"><label><input type="checkbox" checked data-undo="${html(i.id)}" ${pendingItems.has(i.id)||waiting(i.id)||!ready?'disabled':''}> ${receipt(i)}</label>
+    ${acquisition(i)}<small data-clock="${html(i.id)}">${remaining(i)}</small><button type="button" class="secondary" data-receipt="${html(i.id)}" ${pendingItems.has(i.id)||waiting(i.id)||!online()||!ready?'disabled':''}>Edit receipt</button></div>`).join('') || '<p>No purchases on this list.</p>';
   let spent=0;
   $('historyRows').innerHTML=historyRows.map(h=>{
     const i=h.snapshot;
@@ -192,6 +372,11 @@ function colorKey(row) {
 
 function render() {
   for(const id of ['addCard','save','export','removeList','load']) $(id).disabled=!approved||!ready||(['save','export'].includes(id)&&(syncing||pendingItems.size>0))||(id==='load'&&syncing);
+  for(const id of ['addCard','load','removeList','save','export']) $(id).disabled ||= hasPending();
+  for(const id of ['addCard','load','removeList']) $(id).disabled ||= !online();
+  $('createList').disabled=!online();
+  $('loadHostedList').disabled=!online()||!$('hostedListSelect').value;
+  $('saveProfile').disabled=!online();
   renderLedger();
   const mode = $('sortOrder').value;
   const filter=$('priorityFilter').value;
@@ -256,7 +441,7 @@ function render() {
 
   $('listHeading').firstChild.textContent = (activeList()?.name || 'Card checklist') + ' — cards ';
   
-  $('cardCount').textContent = `(${cards.length} cards)`;
+  $('cardCount').textContent = `(${cards.length} ${cards.length===1?'card':'cards'})`;
   
   const tbody = $('cardRows');
     
@@ -270,7 +455,7 @@ function render() {
           : 'https://scryfall.com/search?q=' + encodeURIComponent(`!"${card.item_name}"`);
         
         const purchased = card.purchased ? 'checked' : '';
-        const pending = pendingItems.has(card.id) || !ready ? 'disabled' : '';
+        const pending = pendingItems.has(card.id) || waiting(card.id) || !ready ? 'disabled' : '';
         const searchText = `${card.deck} ${card.item_name} ${card.notes || ''}`.toLowerCase();
 
         const notes = card.notes ? `<small>${html(card.notes)}</small>` : '';
@@ -286,38 +471,55 @@ function render() {
 
         return `
           <tr data-id="${html(card.id)}" data-search="${html(searchText)}" class="${purchased}">
-            <td><input class="check" type="checkbox" ${purchased} ${pending} aria-label="Bought ${html(card.item_name)}"></td>
-            <td>${Number(card.quantity)}</td>
+            <td>${card.quantity===1
+              ? `<input class="check" type="checkbox" ${pending} aria-label="Bought ${html(card.item_name)}">`
+              : `<button type="button" class="buy" data-buy="${html(card.id)}" ${pending} aria-label="Buy copies of ${html(card.item_name)}">Buy</button>`}</td>
+            <td>${Number(card.quantity)}${waiting(card.id)?'<small>Pending</small>':''}</td>
             <td><a class="name" href="${html(url)}" target="_blank" rel="noopener">${html(card.item_name)}</a>${priorityControl(card)}${notes}${printing}${acquisition(card)}</td>
             <td>${html(card.deck || 'Unassigned')}</td>
             <td class="identity">${html(colorLabel(card))}</td>
             <td class="price"><span class="estimate">${card.estimated_price != null ? money(card.estimated_price) : '—'}</span><small><a href="${html(url)}" target="_blank" rel="noopener">View printings</a></small></td>
-            <td><button type="button" class="danger delete-item" ${pending} aria-label="Remove ${html(card.item_name)}">Remove</button></td>
+            <td><button type="button" class="danger delete-item" ${pending} ${online()?'':'disabled'} aria-label="Remove ${html(card.item_name)}">Remove</button></td>
           </tr>
         `;
-      }).join('') : '<tr><td colspan="7" class="muted">No outstanding cards in this view.</td></tr>';
+      }).join('') : '';
 
 
   $('otherSection').hidden = !extras.length;
   
   $('extraRows').innerHTML = extras.map(e =>
-    `<div class="extra" data-id="${html(e.id)}"><label><input class="extra-check" type="checkbox" ${e.purchased?'checked':''} ${pendingItems.has(e.id)||!ready?'disabled':''}> ${html(e.item_name)}</label>${priorityControl(e)}</div>`
+    `<div class="extra" data-id="${html(e.id)}"><label><input class="extra-check" type="checkbox" ${e.purchased?'checked':''} ${pendingItems.has(e.id)||waiting(e.id)||!ready?'disabled':''}> ${e.quantity} × ${html(e.item_name)}</label>${priorityControl(e)}</div>`
     ).join('');
   
-  const query = $('search').value.toLowerCase().trim();
-  
-  tbody.querySelectorAll('tr[data-search]').forEach(r => r.classList.toggle('hidden', !r.dataset.search.includes(query)));
-  
+  filterCards();
   totals();
+}
+
+function filterCards() {
+  const query = $('search').value.trim().toLowerCase();
+  let visible = 0;
+  for (const row of $('cardRows').querySelectorAll('tr[data-search]')) {
+    const match = row.dataset.search.includes(query);
+    row.classList.toggle('hidden', !match);
+    if (match) visible++;
+  }
+  $('cardTable').hidden = !visible;
+  $('emptyCards').hidden = !ready || visible > 0;
+  if (!ready || visible) return;
+  const hasCards = items.some(i => i.item_type === 'card' && !i.purchased);
+  $('emptyCards').textContent = hasCards ? 'No cards match your filters.'
+    : items.some(i => i.item_type === 'card') ? 'All cards purchased.'
+    : online() ? 'No cards yet. Use Add Card to get started.' : 'No cards yet. Reconnect to add cards.';
 }
 
 function totals() {
   const cards = items.filter(x => x.item_type === 'card');
-  const checked = items.filter(x => x.purchased).length;
+  const copies = rows=>rows.reduce((sum,item)=>sum+item.quantity,0);
+  const checked = copies(items.filter(x=>x.purchased));
   const priced = cards.filter(x => x.estimated_price != null);
   const remaining = priced.filter(x => !x.purchased).reduce((n, x) => n + Number(x
     .estimated_price) * x.quantity, 0);
-  $('progress').textContent = checked + ' / ' + items.length;
+  $('progress').textContent = checked + ' / ' + copies(items);
   $('priced').textContent = priced.length + ' / ' + cards.length;
   $('remaining').textContent = priced.length ? money(remaining) + ' (priced cards only)' :
     'Not priced yet';
@@ -369,7 +571,7 @@ async function loadProfiles() {
 
 async function patchItem(id, changes) {
   const item = items.find(i=>i.id===id && i.list_id===activeId);
-  if (!approved || !ready || !item || pendingItems.has(id)) return;
+  if (!authorized() || !online() || !ready || !item || pendingItems.has(id)) return;
   const token=selection;
   const before={...item};
   Object.assign(item, changes);
@@ -398,11 +600,39 @@ async function patchItem(id, changes) {
 }
 
 async function refresh(){
-  if(!approved)return;
-  syncMessage('Refreshing…');
-  const token=selection;
-  try { await Promise.all([loadLists(),loadProfiles()]); }
-  catch(e){ if(token===selection){syncMessage('Refresh failed');message(e.message);} }
+  if(!user || Date.now()>=expires)return;
+  const epoch=generation;
+  if(!saved || !navigator.onLine){syncPanel();render();return;}
+  syncMessage('Syncing…');
+  try{
+    const {data,error}=await supabase.from('checklist_members').select('user_id').eq('user_id',user.id).maybeSingle();
+    if(epoch!==generation || !navigator.onLine)return;
+    if(error)throw error;
+    if(!data){
+      await handleSession(null);
+      authError(Error('Approved membership required.'));
+      return;
+    }
+    verified=approved=true;
+    syncFailure='';
+    cacheWarning='';
+    setAuthVisible(true);
+    await Promise.all([loadLists(),loadProfiles()]);
+    if(epoch!==generation)return;
+    saved.profiles=[...profiles];
+    if(ready)preload().catch(()=>{if(epoch===generation)cacheWarning='Unable to cache every list.';});
+    await drain();
+  }catch(e){
+    if(epoch!==generation)return;
+    verified=false;
+    syncFailure='Unable to sync. Check connection and retry.';
+    syncPanel();render();
+    message(syncFailure);
+    if(!approved){
+      $('authPanel').hidden=false;
+      $('authError').textContent=syncFailure+' Reload to retry.';
+    }
+  }
 }
 function realtime() {
   connected=false;
@@ -410,81 +640,96 @@ function realtime() {
   const stream=channel=supabase.channel('shopping-change-'+user.id+'-'+Date.now());
   for(const table of ['wishclaw_profiles','shopping_list_items','shopping_lists']){
     stream.on('postgres_changes',{event:'*',schema:'public',table},()=>{
-      if(channel!==stream)return;
+      if(channel!==stream || !navigator.onLine)return;
       if(table==='shopping_list_items') loadItems(); else refresh();
     });
   }
   stream.subscribe(status=>{
-    if(channel!==stream)return;
+    if(channel!==stream || !navigator.onLine)return;
     connected=status==='SUBSCRIBED';
     if(connected) refresh();
-    else syncMessage('Disconnected · refresh to retry');
+    else syncPanel();
   });
 }
-$('refresh').onclick=()=>{if(approved&&!connected)realtime();refresh()};
-window.addEventListener('offline',()=>{connected=false;syncMessage('Offline')});
+$('refresh').onclick=async()=>{
+  await refresh();
+  if(verified && !connected)realtime();
+};
+window.addEventListener('offline',()=>{
+  verified=connected=false;
+  ++itemRequest;++listRequest;
+  if(approved){syncPanel();render();}
+});
 window.addEventListener('online',()=> $('refresh').click());
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
+document.addEventListener('visibilitychange',()=>{
+  if(!document.hidden && user){
+    if(Date.now()>=expires)handleSession(null);
+    else $('refresh').click();
+  }
+});
 
 // Account sessions and authentication events
 async function handleSession(session) {
-  if (recoveryMode) return;
-  const next = session?.user || null;
-  if (user?.id === next?.id) return;
-  const epoch = ++generation;
-  ready=false;
-  connected=false;
+  if(recoveryMode)return;
+  clearTimeout(expiryTimer);
+  expires=session?.expires_at ? session.expires_at*1000 : Infinity;
+  const next=Date.now()<expires ? session?.user : null;
+  if(next && Number.isFinite(expires)){
+    expiryTimer=setTimeout(()=>handleSession(session),Math.min(2147483647,expires-Date.now()));
+  }
+  if(user?.id===next?.id && next)return;
+  const epoch=++generation;
+  const cleanup=user ? cache(user.id,null).catch(()=>{}) : null;
+  user=next;
+  approved=verified=connected=ready=draining=snapshotFailed=false;
+  syncFailure='';
+  queue=[];
+  saved=null;
   lists=[];
-  selectList(null);
-  user = next;
-  approved = false;
   profiles.clear();
-  $('displayNameSetup').hidden = true;
+  pendingItems.clear();
+  selectList(null);
   listTools.close();
-  if (channel) {
-    supabase.removeChannel(channel);
-    channel = null;
+  $('activeList').replaceChildren();
+  $('outbox').replaceChildren();
+  $('search').value='';
+  $('offlineNote').textContent='';
+  $('lastRefresh').textContent='';
+  for(const id of ['buyForm','receiptForm','creationForm','addCardForm'])$(id).reset();
+  for(const id of ['buyTitle','buyInfo','receiptName','creationPreview','singleCardPreview'])$(id).replaceChildren();
+  $('displayName').value='';
+  $('displayNameSetup').hidden=true;
+  $('status').textContent='';
+  $('accountName').textContent='';
+  if(channel)supabase.removeChannel(channel);
+  channel=null;
+  setAuthVisible(Boolean(user));
+  if(!user){
+    if(session)authError(Error('Session expired. Reconnect and sign in.'));
+    return cleanup;
   }
-  if (!user) {
-    setAuthVisible(false);
-    items = [];
-    lists = [];
-    activeId = null;
-    pendingItems.clear();
-    return;
-  }
-  setAuthVisible(true);
-  $('app').hidden = true;
-  $('accountName').textContent = user.email || 'Signed in';
-  try {
-    const {
-      data,
-      error
-    } = await supabase.from('checklist_members').select('user_id').eq('user_id', user.id)
-      .maybeSingle();
-    if (error) throw error;
-    if(epoch!==generation)return;
-    if (!data) {
-      $('app').hidden = true;
-      $('authPanel').hidden = false;
-      $('authError').textContent =
-        'Your account is confirmed but not approved. Ask the project owner to add your user ID to checklist_members.';
-      $('syncState').textContent = 'Membership required';
+  $('accountName').textContent=user.email||'Signed in';
+  $('authPanel').hidden=true;
+  $('app').hidden=true;
+  const cached=await cache(user.id).catch(()=>null);
+  if(epoch!==generation)return;
+  saved=cached || {rows:{},times:{},lists:[],profiles:[],history:[]};
+  readQueue();
+  if(!navigator.onLine){
+    if(!cached){
+      $('authPanel').hidden=false;
+      authError(Error('Reconnect to verify membership and download your lists.'));
       return;
     }
-    if (epoch !== generation) return;
-    approved = true;
+    approved=true;
+    profiles=new Map(saved.profiles);
     $('app').hidden=false;
-    await loadLists();
-    if (epoch !== generation) return;
-    $('app').hidden = false;
-    await loadProfiles().catch(error => message('Display names unavailable: ' + error.message + '. Apply the list-management migration.'));
-    if (epoch === generation && approved) realtime();
-  } catch (e) {
-    if(epoch!==generation)return;
-    message('Could not load lists: ' + e.message);
-    syncMessage('Error');
+    await loadLists(saved.selected);
+    syncPanel();
+    return;
   }
+  await refresh();
+  if(epoch===generation && approved)realtime();
 }
 $('authForm').addEventListener('submit', async e => {
   e.preventDefault();
@@ -568,11 +813,14 @@ $('newPasswordForm').addEventListener('submit', async e => {
   }
 });
 $('signOut').onclick = async () => {
-  const {error} = await supabase.auth.signOut();
+  if(queue.length && !confirm('Unconfirmed requests will remain on this device until you sign in again. Sign out?'))return;
+  await handleSession(null);
+  const {error} = await supabase.auth.signOut({scope:'local'});
   if (error) message(error.message);
 };
 supabase.auth.onAuthStateChange((event, session) => {
   if (event === 'PASSWORD_RECOVERY') {
+    handleSession(null);
     recoveryMode = true;
     generation++;
     user = null;
@@ -585,7 +833,7 @@ supabase.auth.onAuthStateChange((event, session) => {
     showAuthView('recovery');
     return;
   }
-  if (['INITIAL_SESSION', 'SIGNED_IN', 'SIGNED_OUT'].includes(event)) {
+  if (['INITIAL_SESSION', 'SIGNED_IN', 'SIGNED_OUT','TOKEN_REFRESHED'].includes(event)) {
     setTimeout(() => {
       if (!recoveryMode) handleSession(session);
     }, 0);
@@ -607,23 +855,19 @@ $('activeList').addEventListener('change', async e => {
   $('removeList').hidden = !activeList() || activeList()?.created_by !== user.id;
   await loadItems().catch(error => message('Could not load list: ' + error.message));
 });
-$('cardRows').addEventListener('change', e => {
-  const r = e.target.closest('tr[data-id]');
-  if (!r) return;
-  if (e.target.matches('.check')) patchItem(r.dataset.id, {
-    purchased: e.target.checked
-  });
-
-});
-$('extraRows').addEventListener('change', e => {
-  const r = e.target.closest('[data-id]');
-  if (r && e.target.matches('.extra-check')) patchItem(r.dataset.id, {
-    purchased: e.target.checked
-  });
+$('app').addEventListener('click',({target})=>{
+  if(target.dataset.buy)buy(items.find(i=>i.id===target.dataset.buy));
 });
 $('app').addEventListener('change',({target})=>{
+  if(target.matches('.check,.extra-check')){
+    target.checked=false;
+    buy(items.find(i=>i.id===target.closest('[data-id]').dataset.id));
+  }
   if(target.dataset.priority)patchItem(target.dataset.priority,{priority:target.value});
-  if(target.dataset.undo)patchItem(target.dataset.undo,{purchased:false});
+  if(target.dataset.undo){
+    const item=items.find(i=>i.id===target.dataset.undo);
+    if(item)enqueue(item,'undo',item.quantity);
+  }
 });
 $('purchases').onclick=({target})=>{
   const item=items.find(i=>i.id===target.dataset.receipt && i.purchased);
@@ -644,16 +888,12 @@ $('purchases').onclick=({target})=>{
 };
 $('closeReceipt').onclick=()=>$('receiptDialog').close();
 $('sortOrder').onchange = render;
-$('search').oninput = () => {
-  const q = $('search').value.toLowerCase().trim();
-  document.querySelectorAll('tr[data-search]').forEach(r => r.classList.toggle('hidden', !r
-    .dataset.search.includes(q)));
-};
+$('search').oninput = filterCards;
 
 $('cardRows').addEventListener('click', async event => {
   const button = event.target.closest('.delete-item');
   const row = button?.closest('tr[data-id]');
-  if (!row || !ready || !approved || pendingItems.has(row.dataset.id)) return;
+  if (!row || !ready || !authorized() || !online() || pendingItems.has(row.dataset.id)) return;
   const item = items.find(value => value.id === row.dataset.id);
   if (!item || !confirm('Remove “' + item.item_name + '” from this shared list? This affects everyone.')) return;
   const epoch = generation;
@@ -695,7 +935,7 @@ async function importList(raw, suggestedName) {
 $('removeList').onclick = async () => {
   const list = activeList();
   const token=selection;
-  if (!ready || !list || list.created_by !== user?.id) return;
+  if (!online() || !ready || !list || list.created_by !== user?.id) return;
   if (!confirm(
       `Permanently delete “${list.name}” and its active items? Purchase history will remain. This affects everyone.`))
 return;
@@ -762,16 +1002,16 @@ function download(name, contents, type) {
   }, 1000);
 }
 $('save').onclick = () => {
-  if(ready&&!syncing&&!pendingItems.size)download(activeList().name+'-backup.json',JSON.stringify(backup(activeList(),items,historyRows),null,2),'application/json');
+  if(ready&&!syncing&&!pendingItems.size&&!hasPending())download(activeList().name+'-backup.json',JSON.stringify(backup(activeList(),items,historyRows),null,2),'application/json');
 };
 $('export').onclick = () => {
-  if(!ready||syncing||pendingItems.size)return;
+  if(!ready||syncing||pendingItems.size||hasPending())return;
   const esc = x => '"' + String(x ?? '').replace(/"/g, '""') + '"';
   const data = [
-    ['List', 'Deck', 'Qty', 'Item', 'Notes', 'Bought', 'Scryfall estimate each', 'Paid each','Finish','Set','Number','Scryfall ID','Priority']
+    ['List', 'Deck', 'Qty', 'Item', 'Notes', 'Bought', 'Scryfall estimate each', 'Paid each','Finish','Set','Number','Scryfall ID','Priority','Buyer','Purchased at','Vendor']
   ];
   items.forEach(x => data.push([activeList()?.name, x.deck, x.quantity, x.item_name, x.notes, x
-    .purchased, x.estimated_price, x.price_paid,x.finish,x.set_code,x.collector_number,x.scryfall_id,x.priority
+    .purchased, x.estimated_price, x.price_paid,x.finish,x.set_code,x.collector_number,x.scryfall_id,x.priority,x.imported?.buyer||x.imported?.user_id||profiles.get(x.purchased_by)||x.purchased_by,x.purchased_at,x.vendor
   ]));
   download((activeList()?.name || 'MagicCon') + '.csv', data.map(r => r.map(esc).join(',')).join(
     '\r\n'), 'text/csv');
@@ -1167,10 +1407,10 @@ async function loadPrices() {
 
 
 const listTools = setupListTools({
-  canWrite: () => approved && Boolean(user),
+  canWrite: () => authorized() && online(),
   activeId: () => activeId,
   async create(name, cards, restore) {
-    if (!approved) throw Error('Approved membership required.');
+    if (!authorized() || !online()) throw Error('Reconnect before changing lists.');
     const epoch = generation;
     const token=selection;
     const id = restore ? await repository.restore(name,restore) : await repository.create(name, cards);
@@ -1183,7 +1423,7 @@ const listTools = setupListTools({
     } catch (error) { message('List created, but refresh failed. Reload the page: ' + error.message); }
   },
   async add(listId, card, merge) {
-    if (!approved) throw Error('Approved membership required.');
+    if (!authorized() || !online()) throw Error('Reconnect before changing lists.');
     const epoch = generation;
     if(!ready||activeId!==listId)throw Error('List changed.');
     const token=selection;

@@ -494,3 +494,82 @@ dialog {
   .card-table-wrap td.identity, .card-table-wrap td.price { white-space: normal; }
   .card-table-wrap tr { grid-template-columns: 42px minmax(0,1fr) minmax(0,34%); }
 }
+
+#emptyCards {
+  margin: 14px 0;
+  padding: 18px 12px;
+  text-align: center;
+  background: #191b2d99;
+  border: 1px dashed #52496c;
+  border-radius: 12px;
+  text-wrap: balance;
+}
+@media (max-width: 650px) {
+  body { padding: 12px; font-size: 15px; line-height: 1.45; }
+  h2 { font-size: 20px; line-height: 1.3; margin: 24px 0 12px; overflow-wrap: anywhere; }
+  .top, .ledger, .list-panel { padding: 12px; }
+  .stats { gap: 4px 14px; font-size: 14px; }
+  .top .controls { gap: 10px; }
+  .top label, .top #search, .top #load { width: 100%; min-width: 0; }
+  .top label { display: grid; grid-template-columns: 5rem minmax(0,1fr); align-items: center; gap: 6px; font-size: 14px; }
+  .top label select { width: 100%; min-width: 0; }
+  #status { margin-top: 10px; overflow-wrap: anywhere; }
+  button, .ledger summary { min-height: 44px; font-size: 15px; }
+  select, .priority, .paid, input:not([type=checkbox]), textarea { font-size: 16px; min-height: 44px; max-width: 100%; }
+  .name { font-size: 17px; line-height: 1.35; }
+  small, td.price a, .section-count, .list-note, .acquisition, .pill { font-size: 13px; }
+  .card-table-wrap table { display: block; width: 100%; }
+  .card-table-wrap tr { padding: 14px 0; row-gap: 3px; }
+  .card-table-wrap td:nth-child(2) { width: auto; text-align: center; }
+  .card-table-wrap td:nth-child(4), .card-table-wrap td.identity { color: #c7c3d8; font-size: 14px; }
+  .card-table-wrap td:last-child { justify-self: end; }
+  .delete-item { padding: 8px; font-size: 14px; }
+  .receipt input { max-width: 100%; }
+}
+
+.syncbar {
+  display:flex; align-items:center; justify-content:space-between; gap:10px;
+  padding:10px 14px; background:#1b1930; border:1px solid #51456a; border-radius:14px;
+  position:sticky; top:6px; z-index:5; box-shadow:0 5px 18px #0a081c77;
+}
+.syncbar small {display:block; font-size:13px}
+#syncState {color:#ffd497}
+#syncState[data-state="Live"] {color:#8ee6cb}
+#offlineNote {font-size:.89rem;margin:8px 4px;color:#d3c9e5}
+.queued {padding:12px;margin:8px 0;overflow-wrap:anywhere;border-left:3px solid #f2bc72;background:#30233d}
+.queued small {display:block; margin:6px 0}
+.stepper {display:grid;grid-template-columns:44px minmax(50px,1fr) 44px auto;gap:8px}
+.stepper button {padding:6px}
+#copies {margin:0;text-align:center}
+#buyDialog {max-height:90dvh;overflow-y:auto}
+#buyTitle {overflow-wrap:anywhere}
+#buySummary {color:#a5edd6}
+#buyConfirm {min-width:60%}
+.buy {padding:8px 10px; min-width:44px}
+.check, [data-undo], .extra-check {width:26px;height:26px;accent-color:#ae8cec;cursor:pointer}
+:disabled {cursor:default}
+@media(max-width:650px) {
+  .card-table-wrap tr {grid-template-columns:56px minmax(0,1fr) minmax(0,33%)}
+  .card-table-wrap td:first-child {text-align:center}
+  .check {width:34px;height:34px}
+  .syncbar {top:0;padding:8px 10px}
+  #buyDialog {margin:auto auto 0;width:100%;border-radius:20px 20px 0 0;padding:18px 16px max(20px,env(safe-area-inset-bottom))}
+  #buyDialog button {min-height:48px}
+  #buyTitle {margin-top:0}
+  .priority {max-width:100%}
+  :focus {scroll-margin-top:100px}
+}
+/* Only the compact connection bar stays pinned during shopping. */
+.top { position: relative; z-index: auto }
+.syncbar { z-index: 10 }
+button.buy { white-space: nowrap; overflow-wrap: normal; padding-inline: 6px }
+.stepper button { min-width: 44px }
+#buyDialog input { margin-top: 6px }
+#buyDialog #copies { margin-top: 0 }
+.queued { border-radius: 0 10px 10px 0 }
+.queued small { line-height: 1.5 }
+@media(max-width:650px) {
+  .card-table-wrap input.check { width: 36px; height: 36px; margin: 4px }
+  #buyDialog .stepper { grid-template-columns:44px minmax(44px,1fr) 44px 48px }
+  #buyDialog { padding-inline: 14px }
+}

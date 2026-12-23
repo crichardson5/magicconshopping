@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "demo": "node tests/demo-server.js",
-    "test": "node --test tests/*.test.js"
+    "test": "node --test --test-concurrency=1 tests/*.test.js"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.4",
