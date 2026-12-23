@@ -1,10 +1,12 @@
+import { readBackup, priorityOptions } from './shopping.js';
 import { normalizeCards, normalizeListName, parseDecklist, mergeDuplicates } from './card-data.js';
-import { autocomplete, findCard, findPrinting, validateCards } from './scryfall.js';
+import { autocomplete, findCard, findPrinting, matchesFinish, validateCards } from './scryfall.js';
 
 const $ = id => document.getElementById(id);
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 export function setupListTools(api) {
+  let restore;
   let draft = [];
   let creating = false;
   let adding = false;
@@ -20,6 +22,7 @@ export function setupListTools(api) {
   function creationMode() { return $('creationMethod').value; }
   function showMethod() {
     ['scratch', 'paste', 'json'].forEach(method => { $('method-' + method).hidden = creationMode() !== method; });
+    restore = null;
     draft = [];
     $('creationPreview').replaceChildren();
     $('creationMessage').textContent = '';
@@ -28,6 +31,7 @@ export function setupListTools(api) {
   }
   function openCreation(raw, suggestedName) {
     if (!api.canWrite()) return;
+    lookupVersion++;
     $('creationForm').reset();
     $('creationMethod').value = raw ? 'json' : 'scratch';
     showMethod();
@@ -37,9 +41,18 @@ export function setupListTools(api) {
     $('newListName').focus();
   }
   function importPreview(raw, suggestedName) {
+    restore = null;
     draft = [];
     $('creationPreview').replaceChildren();
     try {
+      if (raw?.items || (raw?.version !== undefined && !raw?.cards)) {
+        restore = readBackup(raw);
+        $('newListName').value = restore.name;
+        $('creationMessage').textContent = 'Restore as a new shared list • ' + restore.items.length + ' items • ' + restore.history.length + ' events. Imported buyers are unverified. Reusing this backup opens its previous restore.';
+        $('reviewOptions').hidden = true;
+        return;
+      }
+      $('reviewOptions').hidden = false;
       const cards = normalizeCards(raw, { allowEmpty: true });
       draft = cards.map(card => ({ card, validation: 'pending', error: '', raw: card.name }));
       $('newListName').value = raw?.name || raw?.title || suggestedName || 'Imported cards';
@@ -49,11 +62,12 @@ export function setupListTools(api) {
   }
   function renderPreview() {
     $('creationPreview').innerHTML = draft.map((row, index) => {
-      const fields = [['name','Card name'], ['qty','Quantity'], ['deck','Category'], ['note','Notes'], ['setCode','Set'], ['collectorNumber','Collector number']];
+      const fields = [['name','Card name'], ['qty','Quantity'], ['deck','Category'], ['note','Notes'], ['setCode','Set'], ['collectorNumber','Collector number'], ['finish','Finish']];
       return '<fieldset class="draft-card" data-index="' + index + '"><legend>Entry ' + (index + 1) +
         (row.line ? ' · source line ' + row.line : '') + '</legend>' +
         fields.map(([field, label]) => '<label>' + label + '<input data-field="' + field + '" type="' +
           (field === 'qty' ? 'number" min="1" max="999' : 'text') + '" value="' + escape(row.card[field] ?? '') + '"></label>').join('') +
+        '<label>Priority<select data-field="priority">' + priorityOptions(row.card.priority || 'Normal') + '</select></label>' +
         '<p class="validation-note">' + escape(row.error || (row.validation === 'valid' ? 'Recognized by Scryfall' : 'Not yet validated')) + '</p>' +
         '<button type="button" class="secondary" data-remove="' + index + '">Remove entry</button></fieldset>';
     }).join('');
@@ -64,9 +78,24 @@ export function setupListTools(api) {
   $('newListFile').onchange = async event => {
     const file = event.target.files?.[0];
     if (!file) return;
+    restore=null;
+    draft=[];
+    $('creationPreview').replaceChildren();
+    const version=++lookupVersion;
     try {
-      if (file.size > 1024 * 1024) throw Error('JSON files must be smaller than 1 MB.');
-      importPreview(JSON.parse(await file.text()), file.name.replace(/\.json$/i, ''));
+      if (file.size > 25 * 1024 * 1024) throw Error('JSON files must be smaller than 25 MB.');
+      const contents = await file.text();
+      const data = JSON.parse(contents);
+      // Pre-version snapshots have no stable backup ID. Retry the same file safely.
+      if (data?.items && data.version === undefined) {
+        const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(contents));
+        const hex = Array.from(new Uint8Array(hash, 0, 16), byte => byte.toString(16).padStart(2,'0')).join('');
+        data.backupId = hex.replace(/^(.{8})(.{4})(.{4})(.{4})(.*)$/, '$1-$2-$3-$4-$5');
+        data.version = 1;
+        data.history = [];
+      }
+      if(version!==lookupVersion || !$('createDialog').open || creationMode()!=='json')return;
+      importPreview(data, file.name.replace(/\.json$/i, ''));
     } catch (error) { $('creationMessage').textContent = error.message; }
     event.target.value = '';
   };
@@ -79,6 +108,7 @@ export function setupListTools(api) {
     } catch (error) { $('creationMessage').textContent = error.message; }
   };
   $('decklistText').oninput = () => {
+    restore = null;
     draft = [];
     $('creationPreview').replaceChildren();
     $('creationMessage').textContent = 'Text changed. Preview the decklist again.';
@@ -124,6 +154,13 @@ export function setupListTools(api) {
     if (creating) return;
     try {
       const name = normalizeListName($('newListName').value);
+      if (restore) {
+        creating=true;
+        lock($('createDialog'),true);
+        await api.create(name, [], restore);
+        $('createDialog').close();
+        return;
+      }
       let cards = [];
       if (creationMode() !== 'scratch') {
         if (!draft.length) throw Error('Preview cards first, or choose Start from scratch for an empty list.');
@@ -163,12 +200,14 @@ function singleInput() {
     note: $('cardNotes').value,
     setCode,
     collectorNumber,
+    priority: $('cardPriority').value,
     finish: $('cardFinish').value
   }])[0];
 }
 
 
   $('addCard').onclick = () => {
+    if (adding) return;
     if (!api.canWrite() || !api.activeId()) return;
     addTarget = api.activeId();
     $('addCardForm').reset();
@@ -181,7 +220,7 @@ function singleInput() {
     $('cardName').focus();
   };
   $('addCardForm').oninput = event => {
-    if (!['cardName', 'cardQuantity', 'cardCategory', 'cardNotes', 'cardSetCode', 'cardCollectorNumber', 'cardFinish'].includes(event.target.id)) return;
+    if (!['cardName', 'cardQuantity', 'cardCategory', 'cardNotes', 'cardSetCode', 'cardCollectorNumber', 'cardPriority', 'cardFinish'].includes(event.target.id)) return;
     previewedCard = null;
     lookupVersion++;
     $('singleCardPreview').textContent = 'Preview the card before adding it.';
@@ -225,7 +264,7 @@ function singleInput() {
         : await findCard(card.name);
 
       // For an exact printing, ensure the requested finish exists.
-      if (exactPrinting && card.finish && !found.finishes?.includes(card.finish)) {
+      if (exactPrinting && card.finish && !matchesFinish(found, card.finish)) {
         throw Error(`This printing is not available in ${card.finish}.`);
       }
 

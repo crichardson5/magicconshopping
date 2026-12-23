@@ -70,6 +70,7 @@
       <p id="authNotice" class="notice" role="status" aria-live="polite"></p>
     </div>
     <div id="app" hidden>
+    <div id="demo" hidden class="list-panel">Practice table · Disposable demo with sample prices. Open a second tab as <a href="?shopper=2" target="_blank">River</a>.</div>
       <section
         id="displayNameSetup"
         class="list-panel"
@@ -124,10 +125,12 @@
         </span>
       </div>
       <div class="controls">
-        <input id="search" type="search" placeholder="Search cards or notes">
+        <label>Priority <select id="priorityFilter"><option value="">All priorities</option></select></label>
+        <input id="search"  type="search" placeholder="Search cards or notes">
         <label class="sort-control">Sort cards
           <select id="sortOrder">
-            <option value="alpha" selected>Alphabetically</option>
+            <option value="priority">Priority</option>
+            <option value="alpha"  selected>Alphabetically</option>
             <option value="deck">By deck</option>
             <option value="color">By color identity</option>
             <option value="deck-color">By color identity, then deck</option>
@@ -135,7 +138,7 @@
             <option value="price-desc">Price: High to Low</option>
           </select>
         </label>
-        <button id="load">Update Prices and Color Identity</button>
+        <button id="refresh" class="secondary">Refresh</button><small id="lastRefresh"></small><button id="load">Update Prices and Color Identity</button>
 
       </div>
       <div class="muted" id="status" role="status">Sign in to load shared lists.</div>
@@ -163,6 +166,9 @@
       </div>
     </section>
     <section id="otherSection" hidden><h2>Other shopping items</h2><div id="extraRows"></div></section>
+    <details class="ledger" open><summary id="purchasedTitle">Purchased</summary><div id="purchases"></div></details>
+    <details class="ledger"><summary>Purchase history · all lists</summary><p id="spent"></p><div id="historyRows"></div></details>
+
     <section class="list-panel" id="listManagement" aria-labelledby="listManagementHeading">
       <h2 id="listManagementHeading" style="margin-top:0">List Management</h2>
 
@@ -179,13 +185,22 @@
         <h3>Export</h3>
         <div class="controls">
           <button class="secondary" id="export">Export CSV</button>
-          <button class="secondary" id="save">Export JSON snapshot</button>
+          <button class="secondary" id="save">Back up JSON</button>
         </div>
       </div>
     </section>
     </div>
     <div id="signedInPanel" class="auth-controls" hidden><span id="accountName"></span><span class="pill" id="syncState">Connecting…</span><button id="signOut" class="secondary" type="button">Sign out</button></div>
     <footer>Wishclaw ve1.1.0. 2026 Caleb Richardson. All rights reserved.</footer>
+    <dialog id="receiptDialog" aria-labelledby="receiptName">
+      <form id="receiptForm">
+        <h2 id="receiptName"></h2>
+        <label>Paid each (USD)<input type="number" min="0" max="99999999.99" step="0.01" id="paid"></label>
+        <label>Vendor<input maxlength="250" id="vendor"></label>
+        <button type="submit">Save receipt</button>
+        <button type="button" id="closeReceipt" class="secondary">Cancel</button>
+      </form>
+    </dialog>
     <dialog id="createDialog" aria-labelledby="createDialogTitle">
       <form id="creationForm">
         <div class="dialog-heading"><h2 id="createDialogTitle">Create New List</h2><button type="button" class="secondary" data-close aria-label="Close list creation">Close</button></div>
@@ -199,7 +214,7 @@
           <button id="parseDecklist" type="button">Preview decklist</button>
         </div>
         <div id="method-json" hidden>
-          <p>Choose an existing Wishclaw card array or an object with a name and cards.</p>
+          <p>Choose a Wishclaw backup, card array, or JSON object with a name and cards.</p>
           <button id="createFromJson" type="button">Choose JSON file</button>
           <input id="newListFile" type="file" accept=".json,application/json" hidden>
         </div>
@@ -224,12 +239,12 @@
         <label for="cardCollectorNumber">Collector number (optional)</label>
         <input id="cardCollectorNumber" placeholder="e.g. 27">
 
-        <label for="cardFinish">Finish</label>
+        <label>Priority<select id="cardPriority"></select></label><label for="cardFinish">Finish</label>
         <select id="cardFinish">
           <option value="">Any available finish</option>
           <option value="nonfoil">Nonfoil</option>
           <option value="foil">Foil</option>
-          <option value="etched">Etched foil</option>
+          <option value="confetti">Confetti foil</option><option value="etched">Etched foil</option>
         </select>
 
         <p class="muted">

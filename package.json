@@ -1,0 +1,14 @@
+{
+  "name": "wishclaw",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "demo": "node tests/demo-server.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4",
+    "pg": "^8.23.1",
+    "playwright": "^1.66.1"
+  }
+}
