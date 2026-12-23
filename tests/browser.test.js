@@ -7,7 +7,7 @@ import { chromium } from 'playwright';
 
 test(
   'mobile + desktop shoppers, list races, missed events, pricing and restore',
-  { timeout: 50000 },
+  { timeout: 120000 },
   async (t) => {
     const server = spawn(process.execPath, ['tests/demo-server.js', '3197'], {
       stdio: ['ignore', 'pipe', 'inherit'],
@@ -26,7 +26,10 @@ test(
       });
       const p = await context.newPage();
       p.setDefaultTimeout(5000);
-      p.on('pageerror', (e) => errors.push(e.message));
+      p.on('pageerror', (e) => {
+        console.error(e);
+        errors.push(e.message);
+      });
       await p.goto('http://127.0.0.1:3197/' + (mobile ? '' : '?shopper=2'));
       await p.locator('#syncState').getByText('Live').waitFor();
       assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -81,13 +84,20 @@ test(
     assert.equal(await p.innerText('a.name'), 'Island');
     await switchTo(0);
     await p.locator('.check').first().waitFor();
-    await p.route('**/demo/shopping_list_items', (route) => route.abort(), { times: 1 });
+    await p.route('**/demo/shop_purchase', (route) => route.abort(), { times: 1 });
     await p.locator('.check').first().click();
     await p
-      .locator('#status')
-      .getByText(/Save failed/)
+      .locator('#offlineNote')
+      .getByText(/Purchase not confirmed/)
       .waitFor();
     assert.equal(await rows.count(), 3);
+    await p.click('#refresh');
+    await p
+      .locator('#purchases')
+      .getByText(/Sol Ring/)
+      .waitFor();
+    await p.locator('[data-undo]').first().click();
+    await p.waitForFunction(() => document.querySelectorAll('#cardRows tr[data-id]').length === 3);
     await p.selectOption('#sortOrder', 'priority');
     assert.equal(await p.locator('a.name').first().innerText(), 'Sol Ring');
     await p.selectOption('#priorityFilter', 'High');
@@ -103,13 +113,16 @@ test(
     await q.evaluate(() => window.dispatchEvent(new Event('offline')));
     await q.evaluate(() => window.dispatchEvent(new Event('online')));
     await q.waitForFunction(() => document.querySelector('.priority').value === 'Must Have');
-    await q.locator('.check').first().click();
+    await q.locator('[data-buy]').first().click();
+    await q.click('#allCopies');
+    await q.click('#buyConfirm');
     await q.locator('#purchases').getByText(/River/).waitFor();
     assert.equal(await rows.count(), 3);
     await p.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     await p.locator('#purchases').getByText(/River/).waitFor();
     assert.equal(await rows.count(), 2);
     await p.locator('[data-undo]').first().click();
+    await p.waitForFunction(() => document.querySelectorAll('#cardRows tr[data-id]').length === 3);
     await p.waitForFunction(
       () =>
         document.querySelector('#historyRows').innerText.includes('Undone') ||
@@ -159,33 +172,48 @@ test(
     const peer = await p.context().newPage();
     await peer.goto('http://127.0.0.1:3197/?shopper=2');
     await peer.waitForSelector('.priority');
-    await peer.selectOption('#activeList', {label:'Recovered'});
-    await peer.locator('#purchases').getByText(/Imported/).waitFor();
+    await peer.selectOption('#activeList', { label: 'Recovered' });
+    await peer
+      .locator('#purchases')
+      .getByText(/Imported/)
+      .waitFor();
     await peer.locator('.priority').first().selectOption('Opportunistic');
-    await p.waitForFunction(() => Array.from(document.querySelectorAll('.priority'))
-      .some(select => select.value === 'Opportunistic'));
+    await p.waitForFunction(() =>
+      Array.from(document.querySelectorAll('.priority')).some((select) => select.value === 'Opportunistic'),
+    );
     const originalCount = await rows.count();
-    p.once('dialog', dialog => dialog.accept());
+    p.once('dialog', (dialog) => dialog.accept());
     await p.locator('.delete-item').first().click();
-    await p.waitForFunction(n => document.querySelectorAll('#cardRows tr[data-id]').length===n-1, originalCount);
+    await p.waitForFunction(
+      (n) => document.querySelectorAll('#cardRows tr[data-id]').length === n - 1,
+      originalCount,
+    );
     // Simulate an older shared list followed by two per-owner defaults.
-    for (const [shopper, expected] of [[p, 1], [q, 2]]) {
-      await shopper.route('**/demo/shopping_lists', async route => {
+    for (const [shopper, expected] of [
+      [p, 1],
+      [q, 2],
+    ]) {
+      await shopper.route('**/demo/shopping_lists', async (route) => {
         const response = await route.fetch();
         const json = await response.json();
-        for (const [index, letter] of [[1, 'a'], [2, 'b']]) {
+        for (const [index, letter] of [
+          [1, 'a'],
+          [2, 'b'],
+        ]) {
           json.data[index].is_default = true;
-          json.data[index].created_by = letter.repeat(32).replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/, '$1-$2-$3-$4-$5');
+          json.data[index].created_by = letter
+            .repeat(32)
+            .replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/, '$1-$2-$3-$4-$5');
         }
-        await route.fulfill({response, json});
+        await route.fulfill({ response, json });
       });
       await shopper.reload();
       await shopper.locator('#syncState').getByText('Live').waitFor();
-      assert.equal(await shopper.locator('#activeList').evaluate(s => s.selectedIndex), expected);
-      await shopper.selectOption('#activeList', {index: 0});
+      assert.equal(await shopper.locator('#activeList').evaluate((s) => s.selectedIndex), expected);
+      await shopper.selectOption('#activeList', { index: 0 });
       await shopper.click('#refresh');
       await shopper.locator('#syncState').getByText('Live').waitFor();
-      assert.equal(await shopper.locator('#activeList').evaluate(s => s.selectedIndex), 0);
+      assert.equal(await shopper.locator('#activeList').evaluate((s) => s.selectedIndex), 0);
     }
     assert.deepEqual(errors, []);
   },

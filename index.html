@@ -110,6 +110,12 @@
           aria-live="polite"
         ></p>
       </section>
+    <div class="syncbar">
+      <div><strong id="syncState" role="status">Connecting…</strong><small id="lastRefresh"></small></div>
+      <button id="refresh" class="secondary">Refresh</button>
+    </div>
+    <div id="offlineNote" role="status"></div>
+    <div id="outbox" aria-live="polite"></div>
     <div class="list-panel">
       <h2 style="margin-top:0">Shared lists</h2>
       <div class="controls"><button id="createList" type="button">+ Create List</button><select id="activeList" aria-label="Select shared list"><option>Loading lists…</option></select></div>
@@ -117,7 +123,7 @@
     </div>
     <div class="top">
       <div class="stats">
-        <span>Cards Acquired: <b id="progress">0 / 0</b>
+        <span>Confirmed copies: <b id="progress">0 / 0</b>
         </span>
         <span>Estimated cost remaining: <b id="remaining">Not priced yet</b>
         </span>
@@ -138,7 +144,7 @@
             <option value="price-desc">Price: High to Low</option>
           </select>
         </label>
-        <button id="refresh" class="secondary">Refresh</button><small id="lastRefresh"></small><button id="load">Update Prices and Color Identity</button>
+        <button id="load">Update Prices and Color Identity</button>
 
       </div>
       <div class="muted" id="status" role="status">Sign in to load shared lists.</div>
@@ -191,8 +197,26 @@
       </div>
     </section>
     </div>
-    <div id="signedInPanel" class="auth-controls" hidden><span id="accountName"></span><span class="pill" id="syncState">Connecting…</span><button id="signOut" class="secondary" type="button">Sign out</button></div>
+    <div id="signedInPanel" class="auth-controls" hidden><span id="accountName"></span><button id="signOut" class="secondary" type="button">Sign out</button></div>
     <footer>Wishclaw ve1.1.0. 2026 Caleb Richardson. All rights reserved.</footer>
+    <dialog id="buyDialog" aria-labelledby="buyTitle">
+      <form id="buyForm">
+        <h2 id="buyTitle"></h2>
+        <p id="buyInfo"></p>
+        <label for="copies">Copies bought</label>
+        <div class="stepper">
+          <button type="button" class="secondary" id="fewer" aria-label="One fewer copy">−</button>
+          <input id="copies" type="number" min="1" required inputmode="numeric">
+          <button type="button" class="secondary" id="more" aria-label="One more copy">+</button>
+          <button type="button" class="secondary" id="allCopies">All</button>
+        </div>
+        <label>Paid per copy (USD, optional)<input type="number" min="0" max="99999999.99" step="0.01" inputmode="decimal" id="buyPaid"></label>
+        <label>Vendor (optional)<input maxlength="250" id="buyVendor"></label>
+        <p id="buySummary" aria-live="polite"></p>
+        <button type="submit" id="buyConfirm">Record purchase</button>
+        <button type="button" class="secondary" id="buyCancel">Cancel</button>
+      </form>
+    </dialog>
     <dialog id="receiptDialog" aria-labelledby="receiptName">
       <form id="receiptForm">
         <h2 id="receiptName"></h2>

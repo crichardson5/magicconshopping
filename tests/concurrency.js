@@ -41,21 +41,32 @@ try {
   assert.equal((await a.query('select * from purchase_history')).rowCount, 2);
   await b.query(`set demo.uid='${bob}'; set role authenticated`);
   await a.query('set role authenticated');
-  const list=(await a.query(`select create_shopping_list('Race','[{"name":"Island","qty":4}]') id`)).rows[0].id;
-  const row=(await a.query('select shopping_snapshot($1) s',[list])).rows[0].s.items[0];
-  const request={list,item:row.id,kind:'buy',quantity:3,time:new Date(),version:row.updated_at,expected:4};
-  const first=crypto.randomUUID(), second=crypto.randomUUID();
-  const buy=async(client,actor,id)=>(await client.query('select shop_purchase($1,$2,$3) v',[actor,id,request])).rows[0].v;
+  const list = (await a.query(`select create_shopping_list('Race','[{"name":"Island","qty":4}]') id`)).rows[0]
+    .id;
+  const row = (await a.query('select shopping_snapshot($1) s', [list])).rows[0].s.items[0];
+  const request = {
+    list,
+    item: row.id,
+    kind: 'buy',
+    quantity: 3,
+    time: new Date(),
+    version: row.updated_at,
+    expected: 4,
+  };
+  const first = crypto.randomUUID(),
+    second = crypto.randomUUID();
+  const buy = async (client, actor, id) =>
+    (await client.query('select shop_purchase($1,$2,$3) v', [actor, id, request])).rows[0].v;
   await a.query('begin');
-  const win=await buy(a,alice,first);
-  const challenger=buy(b,bob,second);
+  const win = await buy(a, alice, first);
+  const challenger = buy(b, bob, second);
   await a.query('commit');
-  assert.equal((await challenger).status,'conflict');
-  assert.deepEqual(await buy(a,alice,first),win);
-  assert.equal((await buy(b,bob,second)).status,'conflict');
-  const after=(await a.query('select shopping_snapshot($1) s',[list])).rows[0].s;
-  assert.equal(after.items.find(i=>!i.purchased).quantity,1);
-  assert.equal(after.history.filter(h=>h.list_id===list).length,1);
+  assert.equal((await challenger).status, 'conflict');
+  assert.deepEqual(await buy(a, alice, first), win);
+  assert.equal((await buy(b, bob, second)).status, 'conflict');
+  const after = (await a.query('select shopping_snapshot($1) s', [list])).rows[0].s;
+  assert.equal(after.items.find((i) => !i.purchased).quantity, 1);
+  assert.equal(after.history.filter((h) => h.list_id === list).length, 1);
   console.log('Two shoppers racing and idempotent replay passed.');
   console.log('Concurrent undo, boundary, competing cleanup, retry and history passed.');
 } finally {
