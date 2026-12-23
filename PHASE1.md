@@ -1,12 +1,12 @@
 # Wishclaw Phase 1 · owner review
 
-**Draft only.** Review and explicit, separate owner approval must precede any production change, including migration, scheduling or publishing. The SQL ends with commented scheduling examples. Nothing in the demo schedules a job.
+The owner approved the Phase 1 release. The migration and job activation are separate operations. Nothing in the demo schedules a job.
 
 ## Review safely
 
 Use Node 24, run `npm ci` and `npm run demo`, then visit http://localhost:3000. This command listens on all interfaces for the private Cloud preview. On an untrusted network use `node tests/demo-server.js 3198` and visit http://127.0.0.1:3198 instead. Use synthetic data only. Restarting the process resets all sessions and records. The two identities are selectable fixtures without real authentication. Sign out reloads the demo.
 
-The former embedded Supabase URL and publishable key have been removed. The checked-in client selects a local adapter, and the demo server permits only same-origin connections. Scryfall API requests use local fixtures. Card links can still open the public Scryfall site. The seeded TST printings are fictional. Preview needs the Node server. A static upload alone will not provide the demo backend.
+Only HTTPS on wishclaw.vercel.app and magicconshopping.vercel.app uses the existing public Supabase client and live Scryfall requests. Other hosts use the isolated demo adapter. The demo server permits only same-origin connections and uses Scryfall fixtures. Card links can still open the public Scryfall site. The seeded TST printings are fictional. Preview needs the Node server. A static upload alone will not provide the demo backend.
 
 ### Owner checklist
 

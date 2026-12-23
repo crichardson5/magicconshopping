@@ -7,6 +7,9 @@ alter table public.shopping_list_items
  add column if not exists vendor text,
  add column if not exists imported jsonb,
  add column if not exists cleanup_since timestamptz;
+-- Older installations restricted finish to three values. Preserve custom finishes.
+alter table public.shopping_list_items drop constraint if exists shopping_items_finish_check;
+alter table public.shopping_list_items add constraint shopping_items_finish_check check (finish is null or length(finish) <= 100);
 create index if not exists purchased_due on public.shopping_list_items(cleanup_since) where purchased;
 create table if not exists public.purchase_history(
  id uuid primary key default gen_random_uuid(), list_id uuid not null,
@@ -90,7 +93,7 @@ create or replace function public.cleanup_purchases() returns bigint
 language sql security invoker set search_path='' as $$
  with due as (
    select id from public.shopping_list_items
-   where purchased and cleanup_since <= statement_timestamp()-interval '168 hours'
+   where purchased and exists (select 1 from public.purchase_history h where h.item_id=shopping_list_items.id and h.undone_at is null) and cleanup_since <= statement_timestamp()-interval '168 hours'
    order by cleanup_since limit 500 for update skip locked
  ), removed as (
    delete from public.shopping_list_items i using due where i.id=due.id
