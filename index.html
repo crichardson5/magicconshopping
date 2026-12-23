@@ -126,7 +126,7 @@
       </div>
       <div class="controls">
         <label>Priority <select id="priorityFilter"><option value="">All priorities</option></select></label>
-        <input id="search"  type="search" placeholder="Search cards or notes">
+        <input id="search" aria-label="Search cards or notes" type="search" placeholder="Search cards or notes">
         <label class="sort-control">Sort cards
           <select id="sortOrder">
             <option value="priority">Priority</option>
@@ -146,7 +146,8 @@
     <section>
       <h2 id="listHeading">Card checklist <span id="cardCount" class="section-count">(0 cards)</span></h2>
       <button id="addCard" type="button" disabled>+ Add Card</button>
-      <div class="card-table-wrap">
+      <p id="emptyCards" role="status" hidden class="muted"></p>
+      <div id="cardTable" class="card-table-wrap" hidden>
       <table>
         <thead>
           <tr>
@@ -160,7 +161,7 @@
           </tr>
         </thead>
         <tbody id="cardRows">
-          <tr><td colspan="7" class="muted">Import or load a card list to get started.</td></tr>
+
         </tbody>
       </table>
       </div>

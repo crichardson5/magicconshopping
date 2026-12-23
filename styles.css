@@ -494,3 +494,35 @@ dialog {
   .card-table-wrap td.identity, .card-table-wrap td.price { white-space: normal; }
   .card-table-wrap tr { grid-template-columns: 42px minmax(0,1fr) minmax(0,34%); }
 }
+
+#emptyCards {
+  margin: 14px 0;
+  padding: 18px 12px;
+  text-align: center;
+  background: #191b2d99;
+  border: 1px dashed #52496c;
+  border-radius: 12px;
+  text-wrap: balance;
+}
+@media (max-width: 650px) {
+  body { padding: 12px; font-size: 15px; line-height: 1.45; }
+  h2 { font-size: 20px; line-height: 1.3; margin: 24px 0 12px; overflow-wrap: anywhere; }
+  .top, .ledger, .list-panel { padding: 12px; }
+  .stats { gap: 4px 14px; font-size: 14px; }
+  .top .controls { gap: 10px; }
+  .top label, .top #search, .top #load { width: 100%; min-width: 0; }
+  .top label { display: grid; grid-template-columns: 5rem minmax(0,1fr); align-items: center; gap: 6px; font-size: 14px; }
+  .top label select { width: 100%; min-width: 0; }
+  #status { margin-top: 10px; overflow-wrap: anywhere; }
+  button, .ledger summary { min-height: 44px; font-size: 15px; }
+  select, .priority, .paid, input:not([type=checkbox]), textarea { font-size: 16px; min-height: 44px; max-width: 100%; }
+  .name { font-size: 17px; line-height: 1.35; }
+  small, td.price a, .section-count, .list-note, .acquisition, .pill { font-size: 13px; }
+  .card-table-wrap table { display: block; width: 100%; }
+  .card-table-wrap tr { padding: 14px 0; row-gap: 3px; }
+  .card-table-wrap td:nth-child(2) { width: auto; text-align: center; }
+  .card-table-wrap td:nth-child(4), .card-table-wrap td.identity { color: #c7c3d8; font-size: 14px; }
+  .card-table-wrap td:last-child { justify-self: end; }
+  .delete-item { padding: 8px; font-size: 14px; }
+  .receipt input { max-width: 100%; }
+}

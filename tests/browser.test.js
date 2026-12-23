@@ -36,6 +36,19 @@ test(
       q = await open(false);
     const rows = p.locator('#cardRows tr[data-id]');
     const switchTo = (index) => p.selectOption('#activeList', { index });
+    for (const width of [320, 360, 390, 430]) {
+      await p.setViewportSize({ width, height: 800 });
+      await p.fill('#search', 'missing-card-xyz');
+      const empty = p.locator('#emptyCards');
+      assert.equal(await empty.innerText(), 'No cards match your filters.');
+      assert.ok((await empty.boundingBox()).width >= width - 32);
+      assert.ok(await p.isHidden('#cardTable'));
+      assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await p.fill('#search', '');
+      assert.ok(await empty.isHidden());
+      assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    }
+    await p.setViewportSize({ width: 360, height: 800 });
     const endpoint = '**/demo/shopping_snapshot';
     await p.route(endpoint, (r) => r.abort(), { times: 1 });
     await switchTo(1);
@@ -155,6 +168,25 @@ test(
     p.once('dialog', dialog => dialog.accept());
     await p.locator('.delete-item').first().click();
     await p.waitForFunction(n => document.querySelectorAll('#cardRows tr[data-id]').length===n-1, originalCount);
+    // Simulate an older shared list followed by two per-owner defaults.
+    for (const [shopper, expected] of [[p, 1], [q, 2]]) {
+      await shopper.route('**/demo/shopping_lists', async route => {
+        const response = await route.fetch();
+        const json = await response.json();
+        for (const [index, letter] of [[1, 'a'], [2, 'b']]) {
+          json.data[index].is_default = true;
+          json.data[index].created_by = letter.repeat(32).replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/, '$1-$2-$3-$4-$5');
+        }
+        await route.fulfill({response, json});
+      });
+      await shopper.reload();
+      await shopper.locator('#syncState').getByText('Live').waitFor();
+      assert.equal(await shopper.locator('#activeList').evaluate(s => s.selectedIndex), expected);
+      await shopper.selectOption('#activeList', {index: 0});
+      await shopper.click('#refresh');
+      await shopper.locator('#syncState').getByText('Live').waitFor();
+      assert.equal(await shopper.locator('#activeList').evaluate(s => s.selectedIndex), 0);
+    }
     assert.deepEqual(errors, []);
   },
 );

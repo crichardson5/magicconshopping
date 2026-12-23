@@ -102,14 +102,16 @@ async function loadLists(preferredId = activeId) {
   const {
     data,
     error
-  } = await supabase.from('shopping_lists').select('id,name,created_by,created_at').order(
+  } = await supabase.from('shopping_lists').select('id,name,created_by,created_at,is_default').order(
     'created_at', {
       ascending: true
     });
   if (request !== listRequest || epoch !== generation) return;
   if (error) throw error;
   lists = data || [];
-  selectList(lists.find(l => l.id === preferredId)?.id || lists[0]?.id || null);
+  // Keep deliberate switches across refreshes. Start each session on the owner's default.
+  const personal = lists.find(l => l.is_default && l.created_by === user?.id);
+  selectList(lists.find(l => l.id === preferredId)?.id || personal?.id || lists[0]?.id || null);
   $('activeList').innerHTML = lists.length ? lists.map(l =>
       `<option value="${html(l.id)}">${html(l.name)}</option>`).join('') :
     '<option value="">No shared lists yet</option>';
@@ -295,7 +297,7 @@ function render() {
             <td><button type="button" class="danger delete-item" ${pending} aria-label="Remove ${html(card.item_name)}">Remove</button></td>
           </tr>
         `;
-      }).join('') : '<tr><td colspan="7" class="muted">No outstanding cards in this view.</td></tr>';
+      }).join('') : '';
 
 
   $('otherSection').hidden = !extras.length;
@@ -304,11 +306,25 @@ function render() {
     `<div class="extra" data-id="${html(e.id)}"><label><input class="extra-check" type="checkbox" ${e.purchased?'checked':''} ${pendingItems.has(e.id)||!ready?'disabled':''}> ${html(e.item_name)}</label>${priorityControl(e)}</div>`
     ).join('');
   
-  const query = $('search').value.toLowerCase().trim();
-  
-  tbody.querySelectorAll('tr[data-search]').forEach(r => r.classList.toggle('hidden', !r.dataset.search.includes(query)));
-  
+  filterCards();
   totals();
+}
+
+function filterCards() {
+  const query = $('search').value.trim().toLowerCase();
+  let visible = 0;
+  for (const row of $('cardRows').querySelectorAll('tr[data-search]')) {
+    const match = row.dataset.search.includes(query);
+    row.classList.toggle('hidden', !match);
+    if (match) visible++;
+  }
+  $('cardTable').hidden = !visible;
+  $('emptyCards').hidden = !ready || visible > 0;
+  if (!ready || visible) return;
+  const hasCards = items.some(i => i.item_type === 'card' && !i.purchased);
+  $('emptyCards').textContent = hasCards ? 'No cards match your filters.'
+    : items.some(i => i.item_type === 'card') ? 'All cards purchased.'
+    : 'No cards yet. Use Add Card to get started.';
 }
 
 function totals() {
@@ -644,11 +660,7 @@ $('purchases').onclick=({target})=>{
 };
 $('closeReceipt').onclick=()=>$('receiptDialog').close();
 $('sortOrder').onchange = render;
-$('search').oninput = () => {
-  const q = $('search').value.toLowerCase().trim();
-  document.querySelectorAll('tr[data-search]').forEach(r => r.classList.toggle('hidden', !r
-    .dataset.search.includes(q)));
-};
+$('search').oninput = filterCards;
 
 $('cardRows').addEventListener('click', async event => {
   const button = event.target.closest('.delete-item');
