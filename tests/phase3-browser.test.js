@@ -48,11 +48,20 @@ test(
         await p.click('#' + density);
         assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         assert.equal(await p.getAttribute('#' + density, 'aria-pressed'), 'true');
+        assert.equal(await rows.locator('button.buy:visible').count(), await rows.count());
         assert.ok(await p.isHidden('#createList'));
         assert.ok(await p.isHidden('.delete-item'));
       }
     }
     await p.setViewportSize({ width: 390, height: 844 });
+    await p.getByRole('button', { name: 'Buy one copy of Sol Ring' }).click();
+    assert.match(await p.innerText('#buyInfo'), /MagicCon weekend · 1 outstanding/);
+    await p.click('#buyCancel');
+    await binder.locator('.buy').click();
+    assert.ok(await p.isEditable('#copies'));
+    assert.ok(await p.isEnabled('#more'));
+    assert.ok(await p.isEnabled('#allCopies'));
+    await p.click('#buyCancel');
     await p.fill('#search', 'Island');
     assert.equal(await rows.count(), 2);
     await p.fill('#search', 'Trade binder');

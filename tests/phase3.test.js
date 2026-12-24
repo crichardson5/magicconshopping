@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { database, alice } from './database.js';
 import { updatePrices, matchesCard } from '../modules/pricing.js';
-import { runNightly } from '../ops/update-prices.js';
+import { execute, runNightly } from '../ops/update-prices.js';
 import { readFileSync } from 'node:fs';
 
 const print = {
@@ -45,11 +45,9 @@ test('scheduled quotes across lists, permissions, receipt safety and offline ver
       (date_trunc('day',now() at time zone 'America/Los_Angeles') at time zone 'America/Los_Angeles') - interval '1 second'
       where finish in ('foil','nonfoil');
     alter table shopping_list_items enable trigger magiccon_touch_items;`);
-  await db.exec(`create role price_worker;
-    grant usage on schema wishclaw_prices to price_worker;
-    grant execute on function wishclaw_prices.candidates(),
-      wishclaw_prices.quote(uuid,uuid,timestamptz,timestamptz,numeric) to price_worker;
-    set role price_worker`);
+  await db.exec(readFileSync('sql/phase31_price_worker.sql', 'utf8'));
+  await db.exec('set role price_worker');
+  assert.deepEqual(await execute(db, 'check', () => assert.fail()), { checked: true });
   await assert.rejects(db.query('select price_paid from shopping_list_items'), /permission denied/);
   const stale = (await db.query('select * from wishclaw_prices.candidates()')).rows[0];
   assert.equal(
@@ -63,7 +61,7 @@ test('scheduled quotes across lists, permissions, receipt safety and offline ver
   await db.exec('reset role');
   assert.equal(await query('select count(*)::int v from shopping_list_items where estimated_price=11.99'), 2);
   await db.exec('set role price_worker');
-  const report = await runNightly(db, async (url) => {
+  const report = await execute(db, 'refresh', async (url) => {
     assert.equal(url, 'https://api.scryfall.com/cards/tst/1');
     return print;
   });

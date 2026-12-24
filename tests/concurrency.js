@@ -1,12 +1,13 @@
 // Run only with a fresh local cluster. No TCP hosts or external URLs accepted.
-import { runNightly } from '../ops/update-prices.js';
+import { readFileSync } from 'node:fs';
+import { execute, runNightly } from '../ops/update-prices.js';
 import { Client } from 'pg';
 import assert from 'node:assert/strict';
 import { initialize, alice, bob } from './database.js';
 const host = process.argv[2];
 if (!host?.startsWith('/tmp/')) throw Error('Provide an isolated /tmp/ Unix socket directory.');
-const connect = async () => {
-  const client = new Client({ host, port: 5432, user: 'postgres', database: 'postgres', ssl: false });
+const connect = async (user = 'postgres') => {
+  const client = new Client({ host, port: 5432, user, database: 'postgres', ssl: false });
   await client.connect();
   return client;
 };
@@ -72,24 +73,44 @@ try {
   console.log('Concurrent undo, boundary, competing cleanup, retry and history passed.');
   await a.query('reset role');
   await b.query('reset role');
-  const active = after.items.find((i) => !i.purchased);
-  const original = after.items.find((i) => i.purchased);
-  const report = await runNightly(a, async () => {
-    // While the network lookup is pending another worker and a shopper race it.
-    assert.deepEqual(await runNightly(b, () => assert.fail()), { busy: true });
-    await b.query("update shopping_list_items set priority='High' where id=$1", [active.id]);
-    return { data: [{ name: 'Island', games: ['paper'], finishes: ['nonfoil'], prices: { usd: '2.50' } }] };
-  });
-  assert.deepEqual(report, { updated: 1, failed: 1, unavailable: 0 });
-  const check = (await b.query('select * from shopping_list_items')).rows;
-  assert.equal(check.find((i) => i.id === active.id).estimated_price, null);
-  assert.equal(check.find((i) => i.id === original.id).estimated_price, '2.50');
-  assert.deepEqual(
-    await runNightly(b, async () => {
-      throw Error('offline');
-    }),
-    { updated: 0, failed: 1, unavailable: 0 },
+  await a.query(readFileSync('sql/phase31_price_worker.sql', 'utf8'));
+  await assert.rejects(execute(a, 'check'), /Unsafe pricing role/);
+  assert.equal(
+    (await a.query("select rolcanlogin from pg_roles where rolname='price_worker'")).rows[0].rolcanlogin,
+    false,
   );
+  // Enable socket-only login on this disposable test cluster.
+  await a.query('alter role price_worker login');
+  const worker = await connect('price_worker');
+  try {
+    assert.deepEqual(await execute(worker, 'check'), { checked: true });
+    await assert.rejects(worker.query('select * from purchase_history'), /permission denied/);
+    await assert.rejects(worker.query('update shopping_list_items set price_paid=0'), /permission denied/);
+    await a.query('grant select (price_paid) on shopping_list_items to price_worker');
+    await assert.rejects(execute(worker, 'refresh'), /Unsafe pricing role/);
+    await a.query('revoke select (price_paid) on shopping_list_items from price_worker');
+    const active = after.items.find((i) => !i.purchased);
+    const original = after.items.find((i) => i.purchased);
+    const report = await execute(worker, 'refresh', async () => {
+      // While the network lookup is pending another worker and a shopper race it.
+      assert.deepEqual(await runNightly(b, () => assert.fail()), { busy: true });
+      await b.query("update shopping_list_items set priority='High' where id=$1", [active.id]);
+      return { data: [{ name: 'Island', games: ['paper'], finishes: ['nonfoil'], prices: { usd: '2.50' } }] };
+    });
+    assert.deepEqual(report, { updated: 1, failed: 1, unavailable: 0 });
+    const check = (await b.query('select * from shopping_list_items')).rows;
+    assert.equal(check.find((i) => i.id === active.id).estimated_price, null);
+    assert.equal(check.find((i) => i.id === original.id).estimated_price, '2.50');
+    assert.deepEqual(
+      await runNightly(b, async () => {
+        throw Error('offline');
+      }),
+      { updated: 0, failed: 1, unavailable: 0 },
+    );
+  } finally {
+    await worker.end();
+  }
+  console.log('Restricted worker login, grant checks, paid amount and history denial passed.');
   console.log('Competing price worker, concurrent shopper edit, lock release and retry passed.');
 } finally {
   await a.end();

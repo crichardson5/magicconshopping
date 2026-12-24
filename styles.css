@@ -546,12 +546,11 @@ dialog {
 #buySummary {color:#a5edd6}
 #buyConfirm {min-width:60%}
 .buy {padding:8px 10px; min-width:44px}
-.check, [data-undo], .extra-check {width:26px;height:26px;accent-color:#ae8cec;cursor:pointer}
+[data-undo], .extra-check {width:26px;height:26px;accent-color:#ae8cec;cursor:pointer}
 :disabled {cursor:default}
 @media(max-width:650px) {
   .card-table-wrap tr {grid-template-columns:56px minmax(0,1fr) minmax(0,33%)}
   .card-table-wrap td:first-child {text-align:center}
-  .check {width:34px;height:34px}
   .syncbar {top:0;padding:8px 10px}
   #buyDialog {margin:auto auto 0;width:100%;border-radius:20px 20px 0 0;padding:18px 16px max(20px,env(safe-area-inset-bottom))}
   #buyDialog button {min-height:48px}
@@ -569,7 +568,6 @@ button.buy { white-space: nowrap; overflow-wrap: normal; padding-inline: 6px }
 .queued { border-radius: 0 10px 10px 0 }
 .queued small { line-height: 1.5 }
 @media(max-width:650px) {
-  .card-table-wrap input.check { width: 36px; height: 36px; margin: 4px }
   #buyDialog .stepper { grid-template-columns:44px minmax(44px,1fr) 44px 48px }
   #buyDialog { padding-inline: 14px }
 }
