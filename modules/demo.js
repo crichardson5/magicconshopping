@@ -17,7 +17,7 @@ export function demo() {
         method: 'POST',
         body: JSON.stringify({ ...request, user: user.id }),
       }).then((r) => r.json());
-      if (!result.error && (request.action || (request.rpc && request.rpc !== 'shopping_snapshot')))
+      if (!result.error && (request.action || (request.rpc && !['shopping_snapshot','all_shopping_snapshot'].includes(request.rpc))))
         bus.postMessage(request.table || (request.rpc==='shop_purchase' ? 'shopping_list_items' : 'shopping_lists'));
       return result;
     } catch (error) {
@@ -48,6 +48,7 @@ export function demo() {
         order() {
           return this;
         },
+        is(k, v) { return this.eq(k,v); },
         eq(k, v) {
           query.filters[k] = v;
           return this;

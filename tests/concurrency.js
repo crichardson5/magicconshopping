@@ -1,4 +1,5 @@
 // Run only with a fresh local cluster. No TCP hosts or external URLs accepted.
+import { runNightly } from '../ops/update-prices.js';
 import { Client } from 'pg';
 import assert from 'node:assert/strict';
 import { initialize, alice, bob } from './database.js';
@@ -69,6 +70,27 @@ try {
   assert.equal(after.history.filter((h) => h.list_id === list).length, 1);
   console.log('Two shoppers racing and idempotent replay passed.');
   console.log('Concurrent undo, boundary, competing cleanup, retry and history passed.');
+  await a.query('reset role');
+  await b.query('reset role');
+  const active = after.items.find((i) => !i.purchased);
+  const original = after.items.find((i) => i.purchased);
+  const report = await runNightly(a, async () => {
+    // While the network lookup is pending another worker and a shopper race it.
+    assert.deepEqual(await runNightly(b, () => assert.fail()), { busy: true });
+    await b.query("update shopping_list_items set priority='High' where id=$1", [active.id]);
+    return { data: [{ name: 'Island', games: ['paper'], finishes: ['nonfoil'], prices: { usd: '2.50' } }] };
+  });
+  assert.deepEqual(report, { updated: 1, failed: 1, unavailable: 0 });
+  const check = (await b.query('select * from shopping_list_items')).rows;
+  assert.equal(check.find((i) => i.id === active.id).estimated_price, null);
+  assert.equal(check.find((i) => i.id === original.id).estimated_price, '2.50');
+  assert.deepEqual(
+    await runNightly(b, async () => {
+      throw Error('offline');
+    }),
+    { updated: 0, failed: 1, unavailable: 0 },
+  );
+  console.log('Competing price worker, concurrent shopper edit, lock release and retry passed.');
 } finally {
   await a.end();
   await b.end();

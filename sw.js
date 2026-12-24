@@ -1,15 +1,24 @@
 // Only cache allowlisted, public, static dependencies. Never intercept auth,
 // database requests, user content or Scryfall lookups.
-const version = 'wishclaw-shell-2.2';
+const version = 'wishclaw-shell-3.0';
 const shell = [
   './index.html',
   './styles.css',
   './app.js',
   './app/favicon.ico',
   './app/apple-touch-icon.png',
-  ...['backend', 'card-data', 'demo', 'list-repository', 'list-tools', 'offline', 'shopping', 'scryfall'].map(
-    (name) => './modules/' + name + '.js',
-  ),
+  ...[
+    'backend',
+    'card-data',
+    'demo',
+    'list-repository',
+    'list-tools',
+    'offline',
+    'shopping',
+    'scryfall',
+    'pricing',
+    'artwork',
+  ].map((name) => './modules/' + name + '.js'),
 ].map((path) => new URL(path, self.registration.scope).href);
 if (['wishclaw.vercel.app', 'magicconshopping.vercel.app'].includes(location.hostname)) {
   shell.push('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/dist/umd/supabase.js');

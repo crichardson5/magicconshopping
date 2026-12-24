@@ -573,3 +573,122 @@ button.buy { white-space: nowrap; overflow-wrap: normal; padding-inline: 6px }
   #buyDialog .stepper { grid-template-columns:44px minmax(44px,1fr) 44px 48px }
   #buyDialog { padding-inline: 14px }
 }
+
+/* Shopping and card previews */
+.welcome, .viewbar, .previewHeading, .density, .cardLine {
+  display:flex; align-items:center; gap:12px
+}
+.welcome,.viewbar,.previewHeading {justify-content:space-between}
+.welcome {
+  padding:6px 8px 6px 16px; border:1px solid #54416b; border-radius:16px;
+  margin:0 0 12px; background:linear-gradient(105deg,#302044,#19152f)
+}
+#greeting {font-weight:650; overflow-wrap:anywhere; color:#f4e2ff}
+#shopMode {flex-shrink:0; background:#69449c}
+#shopMode[aria-pressed=true] {background:#392852; color:#eddcff; border:1px solid #936fb7}
+#priceTime {align-self:center;color:#ccc2de}
+.viewbar {flex-wrap:wrap;margin:12px 0}
+.density {gap:2px; background:#171327; border:1px solid #4d4568; border-radius:12px;padding:3px}
+.density button {background:transparent; color:#cfc1e6; font-size:14px; padding:6px 12px}
+.density button[aria-pressed=true] {background:#503971;color:#fff}
+.cardLine {align-items:flex-start}
+.cardText {overflow-wrap:anywhere; min-width:0}
+.cardText small {line-height:1.4}
+.cardText .name {color:#f1e4ff; text-decoration:none; font-size:17px}
+.cardText .name:hover {text-decoration:underline}
+.cardText .source,.source {display:block; color:#7fe1ce; font-weight:600; margin-top:4px}
+.printing {color:#dbcaef}
+.thumb {
+  border:1px solid #80649a; padding:0; border-radius:7px; overflow:hidden;
+  width:88px; aspect-ratio:5/7; flex-shrink:0; display:grid; place-items:center;
+  background:radial-gradient(ellipse,#48325c,#171126);color:#d7b5ef; font-size:22px
+}
+.thumb img {width:100%;height:100%;object-fit:contain;display:block}
+.thumb:hover {outline:2px solid #d9baff}
+#previewDialog {padding:18px; max-width:min(94vw,470px); max-height:95dvh; text-align:center}
+.previewHeading h2 {margin:0; font-size:20px; text-align:left; overflow-wrap:anywhere}
+#previewImage {
+  background:#0e0c1b; border-radius:12px; margin:14px auto; display:grid;
+  place-items:center; aspect-ratio:5/7; width:min(100%,44dvh); color:#cec3df
+}
+#previewImage img {display:block;width:100%;height:100%;object-fit:contain;border-radius:12px}
+#previewDetails,#previewPrinting {margin:6px 0;line-height:1.5;overflow-wrap:anywhere}
+#previewPrinting {color:#d8befb;font-weight:650}
+#previewDetails {color:#dfd9ed;font-size:14px}
+.combined :is(.actions,#addCard,#load,#listManagement,.list-actions),
+.shopping :is(.actions,.header-eyebrow,.header-divider,.header-subtitle,#createList,.list-actions,
+#addCard,#load,#listManagement,#listsPanel h2,#displayNameSetup,#priceTime,td.price small,
+.ledger:has(#historyRows),#demo) {display:none}
+.shopping .site-header {padding:8px 0 12px}
+.shopping .site-title {font-size:34px;letter-spacing:-1px}
+.shopping #listsPanel {padding:0;background:none;border:0;margin:10px 0}
+.shopping #activeList {max-width:none;width:100%;flex:1}
+.shopping .top {padding:12px}
+.shopping .top .controls {display:flex;align-items:center}
+.shopping #search {order:-1; flex:1 1 240px}
+.shopping .stats {font-size:13px}
+.shopping .stats span:last-child {display:none}
+.shopping #offlineNote:not(:empty) {font-size:13px}
+.compact .thumb {width:46px}
+.compact .cardLine {gap:9px}
+.compact .cardText .notes,.compact td.price small {display:none}
+.compact .cardText .name {font-size:15px}
+.compact #cardRows td {padding-block:5px}
+.compact .priority {font-size:13px; margin:3px 0 0}
+@media (min-width:651px) {
+  .cardInfo {min-width:258px}
+  .shopping .card-table-wrap table {min-width:640px}
+}
+@media(max-width:650px) {
+  .welcome {gap:6px;padding-left:12px;font-size:15px}
+  #shopMode {font-size:14px;padding:8px 10px}
+  .density button {padding-inline:9px}
+  #cardRows tr {grid-template-columns:minmax(0,1fr) 78px; gap:4px; align-items:start}
+  #cardRows tr td {padding:2px 0}
+  #cardRows tr td:nth-child(3) {grid-area:1 / 1 / 4 / 2}
+  #cardRows tr td:first-child {grid-area:2/2;text-align:right}
+  #cardRows tr td:nth-child(2) {grid-area:3/2;text-align:right;font-size:14px}
+  #cardRows tr td:nth-child(4) {grid-area:4/1;color:#ddd0ed}
+  #cardRows tr td:nth-child(5) {grid-area:5/1}
+  #cardRows tr td:nth-child(6) {grid-area:1/2;text-align:right;font-size:16px}
+  #cardRows tr td:nth-child(7) {grid-area:4 / 2 / 6 / 3}
+  #cardRows .price small {display:none}
+  #cardRows .priority {width:100%;max-width:148px;font-size:14px;padding-inline:6px}
+  .cardLine {gap:10px}
+  .thumb {width:clamp(60px,19vw,90px)}
+  .cardText {flex:1}
+  .cardText small {margin:3px 0}
+  .cardText .printing {font-size:13px}
+  .shopping #cardRows tr td:nth-child(5), .compact #cardRows tr td:nth-child(5) {display:none}
+  .shopping #cardRows tr td:nth-child(4) {font-size:13px}
+  .shopping .top .controls {display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .shopping .top .controls label {display:block;font-size:13px}
+  .shopping .top #search {grid-column:span 2}
+  .shopping #status {margin-top:4px}
+  .shopping #listHeading {font-size:17px;margin-top:16px}
+  .shopping.compact #cardRows tr td:nth-child(4) {display:none}
+  .compact #cardRows tr {padding-block:7px;row-gap:0}
+  .compact #cardRows .thumb {width:46px}
+  .compact #cardRows .cardLine {gap:8px}
+}
+#purchases .receipt {display:flow-root}
+#purchases .thumb {float:left;width:62px;margin:4px 12px 6px 0}
+.compact #purchases .thumb {width:46px}
+.shopping:has(#demo:not([hidden])) .site-title::after {
+  content:'DEMO'; font:600 11px system-ui; letter-spacing:1px; color:#82e5d5;
+  vertical-align:middle; border:1px solid #477172; margin-left:10px; padding:3px 6px; border-radius:6px
+}
+@media(max-width:650px){
+  .shopping .viewbar {justify-content:flex-end;margin:10px 0}
+  .shopping #listHeading {float:left;margin:24px 0 10px;max-width:calc(100% - 180px);overflow-wrap:anywhere}
+  .shopping #cardTable,.shopping #emptyCards {clear:both}
+  .shopping #listHeading .section-count {display:block}
+  .shopping #status:not(:empty) {font-size:12px}
+}
+@media(min-width:651px){
+  .top .controls label {display:flex;gap:7px;align-items:center;font-size:14px;color:#d6cde3}
+  .top label select {width:auto}
+  .shopping .viewbar {justify-content:flex-end;margin-block:20px 10px}
+  .shopping #listHeading {float:left;margin:30px 16px 16px 0;max-width:calc(100% - 224px);overflow-wrap:anywhere}
+  .shopping #cardTable,.shopping #emptyCards {clear:both}
+}

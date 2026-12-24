@@ -1,3 +1,4 @@
+import { sampleArt } from './demo-art.js';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { alice, bob, database } from './database.js';
@@ -18,8 +19,20 @@ await db.query("select create_shopping_list('MagicCon weekend',$1)", [JSON.strin
 await db.exec(`update shopping_list_items set estimated_price=12;
 update shopping_list_items set purchased=true,price_paid=3,vendor='Table 12' where item_name='Counterspell';
 select create_shopping_list('Trade binder','[{"name":"Island","qty":4}]');`);
-const prints = cards.map((c, i) => ({
+function art(number, back = false) {
+  const src = '/sample/art/' + number + (back ? '-back' : '') + '.svg';
+  return { small: src, normal: src };
+}
+const prints = [...cards, { name: 'Island' }].map((c, i) => ({
   name: c.name,
+  ...(i === 4
+    ? {
+        card_faces: [
+          { name: 'Island', image_uris: art(5) },
+          { name: 'Moonlit Passage', image_uris: art(5, true) },
+        ],
+      }
+    : { image_uris: art(i + 1) }),
   id: crypto.randomUUID(),
   set: 'tst',
   collector_number: String(i + 1),
@@ -35,7 +48,8 @@ async function run(tx, { user, rpc, args, table, action, filters, values, single
   if (rpc) {
     const params = new Map([
       ['shopping_snapshot', ['p_list_id']],
-      ['shop_purchase', ['p_actor','p_operation','p_request']],
+      ['all_shopping_snapshot', []],
+      ['shop_purchase', ['p_actor', 'p_operation', 'p_request']],
       ['create_shopping_list', ['p_name', 'p_cards']],
       ['add_shopping_list_item', ['p_list_id', 'p_card', 'p_merge']],
       ['restore_shopping_list', ['p_name', 'p_backup']],
@@ -71,6 +85,7 @@ async function run(tx, { user, rpc, args, table, action, filters, values, single
         'updated_at',
         'priority',
         'estimated_price',
+        'price_checked_at',
         'color_identity',
         'purchased',
       ].includes(k)
@@ -79,7 +94,7 @@ async function run(tx, { user, rpc, args, table, action, filters, values, single
     return k + '=$' + params.push(Array.isArray(v) ? JSON.stringify(v) : v);
   }
   const where = Object.entries(filters)
-    .map(([k, v]) => bind(k, v))
+    .map(([k, v]) => (k === 'price_checked_at' && v === null ? 'price_checked_at is null' : bind(k, v)))
     .join(' and ');
   let sql = 'select * from ' + table;
   if (action === 'update')
@@ -108,7 +123,7 @@ createServer(async (req, res) => {
   const path = url.pathname;
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'self'",
+    "default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'self'",
   );
   res.setHeader('Cache-Control', 'no-store');
   const json = (obj) => {
@@ -126,6 +141,11 @@ createServer(async (req, res) => {
       return json({ data: await db.transaction((t) => run(t, JSON.parse(body))) });
     }
     if (path.startsWith('/sample/')) {
+      const illustration = path.match(/^\/sample\/art\/([1-5])(-back)?\.svg$/);
+      if (illustration) {
+        res.setHeader('Content-Type', 'image/svg+xml');
+        return res.end(sampleArt(Number(illustration[1]), Boolean(illustration[2])));
+      }
       if (path.endsWith('autocomplete')) return json({ data: prints.map((p) => p.name) });
       if (/search|collection/.test(path)) return json({ data: prints });
       const card = prints.find(

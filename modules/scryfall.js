@@ -3,7 +3,7 @@ let tail = Promise.resolve();
 let nextRequestAt = 0;
 const cache = new Map();
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
-async function request(path, options = {}) {
+export async function request(path, options = {}) {
   const task = tail.then(async () => {
     await delay(Math.max(0, nextRequestAt - Date.now()));
     const controller = new AbortController();
@@ -14,9 +14,9 @@ async function request(path, options = {}) {
       });
       if (response.status === 429) {
         nextRequestAt = Date.now() + 30000;
-        throw Error('Scryfall is rate limiting requests. Wait at least 30 seconds before trying again.');
+        throw Object.assign(Error('Scryfall is rate limiting requests. Wait at least 30 seconds before trying again.'), {status:429});
       }
-      if (!response.ok) throw Error(response.status === 404 ? 'Card not recognized by Scryfall.' : 'Scryfall HTTP ' + response.status);
+      if (!response.ok) throw Object.assign(Error(response.status === 404 ? 'Card not recognized by Scryfall.' : 'Scryfall HTTP ' + response.status), {status:response.status});
       return await response.json();
     } finally {
       clearTimeout(timeout);
