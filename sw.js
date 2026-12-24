@@ -1,6 +1,6 @@
 // Only cache allowlisted, public, static dependencies. Never intercept auth,
 // database requests, user content or Scryfall lookups.
-const version = 'wishclaw-shell-3.0';
+const version = 'wishclaw-shell-3.1';
 const shell = [
   './index.html',
   './styles.css',

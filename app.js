@@ -248,12 +248,14 @@ $('outbox').onclick=({target})=>{
 
 function buy(item){
   if(!item||item.purchased||waiting(item.id))return;
-  if(item.quantity===1)return enqueue(item,'buy',1);
+  if(item.item_type!=='card' && item.quantity===1)return enqueue(item,'buy',1);
   $('buyForm').reset();
   $('buyTitle').textContent=item.item_name;
   $('buyInfo').textContent=[sourceName(item),item.quantity+' outstanding',item.set_code,item.collector_number,item.finish].filter(Boolean).join(' · ');
   const count=$('copies');
   count.max=item.quantity;
+  count.readOnly=item.quantity===1;
+  $('allCopies').disabled=item.quantity===1;
   count.value=1;
   const summary=()=>{
     const n=Number(count.value);
@@ -515,9 +517,8 @@ function render() {
 
         return `
           <tr data-id="${html(card.id)}" data-search="${html(searchText)}" class="${purchased}">
-            <td>${card.quantity===1
-              ? `<input class="check" type="checkbox" ${pending} aria-label="Bought ${html(card.item_name)}">`
-              : `<button type="button" class="buy" data-buy="${html(card.id)}" ${pending} aria-label="Buy copies of ${html(card.item_name)}">Buy</button>`}</td>
+            <td><button type="button" class="buy" data-buy="${html(card.id)}" ${pending}
+              aria-label="Buy ${card.quantity===1?'one copy':'copies'} of ${html(card.item_name)}">Buy</button></td>
             <td>${Number(card.quantity)}${waiting(card.id)?'<small>Pending</small>':''}</td>
             <td class="cardInfo"><div class="cardLine">${thumbnail(card)}<div class="cardText"><a class="name" href="${html(url)}" target="_blank" rel="noopener">${html(card.item_name)}</a>${sourceLabel(card)}${printing}${priorityControl(card)}<div class="notes">${notes}</div></div></div></td>
             <td>${html(card.deck || 'Unassigned')}</td>
@@ -924,7 +925,7 @@ $('app').addEventListener('click',({target})=>{
   if(target.dataset.buy)buy(items.find(i=>i.id===target.dataset.buy));
 });
 $('app').addEventListener('change',({target})=>{
-  if(target.matches('.check,.extra-check')){
+  if(target.matches('.extra-check')){
     target.checked=false;
     buy(items.find(i=>i.id===target.closest('[data-id]').dataset.id));
   }

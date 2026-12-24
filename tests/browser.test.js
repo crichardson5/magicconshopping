@@ -83,9 +83,22 @@ test(
     await p.waitForTimeout(150);
     assert.equal(await p.innerText('a.name'), 'Island');
     await switchTo(0);
-    await p.locator('.check').first().waitFor();
+    const single = p.getByRole('button', { name: 'Buy one copy of Sol Ring' });
+    await single.click();
+    assert.equal(await p.inputValue('#copies'), '1');
+    assert.ok(await p.locator('#copies').evaluate((el) => el.readOnly));
+    for (const id of ['fewer', 'more', 'allCopies']) assert.ok(await p.isDisabled('#' + id));
+    await p.fill('#buyPaid', '2.25');
+    await p.click('#buyCancel');
+    assert.equal(await rows.count(), 3);
+    assert.equal(await p.locator('#outbox .queued').count(), 0);
+    await single.click();
+    assert.equal(await p.inputValue('#buyPaid'), '');
+    await p.fill('#buyPaid', '1.75');
+    await p.fill('#buyVendor', 'Table 8');
+    assert.equal(await p.innerText('#buySummary'), '0 left · $1.75 total');
     await p.route('**/demo/shop_purchase', (route) => route.abort(), { times: 1 });
-    await p.locator('.check').first().click();
+    await p.click('#buyConfirm');
     await p
       .locator('#offlineNote')
       .getByText(/Purchase not confirmed/)
@@ -96,7 +109,10 @@ test(
       .locator('#purchases')
       .getByText(/Sol Ring/)
       .waitFor();
-    await p.locator('[data-undo]').first().click();
+    const receipt = p.locator('#purchases .receipt').filter({ hasText: 'Sol Ring' });
+    assert.match(await receipt.innerText(), /Table 8.*\$1\.75 paid each/);
+    await receipt.locator('[data-undo]').click();
+    await single.waitFor();
     await p.waitForFunction(() => document.querySelectorAll('#cardRows tr[data-id]').length === 3);
     await p.selectOption('#sortOrder', 'priority');
     assert.equal(await p.locator('a.name').first().innerText(), 'Sol Ring');

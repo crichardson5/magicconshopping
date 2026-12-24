@@ -102,7 +102,8 @@ test(
       },
       { times: 1 },
     );
-    await p.getByLabel('Bought Sol Ring').click();
+    await p.getByRole('button', { name: 'Buy one copy of Sol Ring' }).click();
+    await p.click('#buyConfirm');
     await state(p, 'Sync error');
     await p.click('#refresh');
     await state(p, 'Live');
@@ -141,7 +142,10 @@ test(
     // Signing out locks cached rows, but an unconfirmed intent remains owned by Ash.
     await context.setOffline(true);
     await state(p, 'Offline');
-    await p.getByLabel('Bought Lightning Bolt').click();
+    await p.getByRole('button', { name: 'Buy one copy of Lightning Bolt' }).click();
+    assert.equal(await p.innerText('#buyConfirm'), 'Save offline');
+    await p.fill('#buyVendor', 'Offline single');
+    await p.click('#buyConfirm');
     await state(p, 'Pending Sync · Offline');
     p.once('dialog', (dialog) => dialog.accept());
     await p.click('#signOut');
@@ -156,7 +160,7 @@ test(
     await ready(p);
     await p
       .locator('#purchases')
-      .getByText(/Lightning Bolt/)
+      .getByText(/Offline single/)
       .first()
       .waitFor();
     assert.equal(await p.locator('#outbox .queued').count(), 0);
