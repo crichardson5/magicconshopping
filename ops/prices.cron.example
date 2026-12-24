@@ -1,0 +1,4 @@
+# Inactive template for a Cronie host. Install only after release approval.
+# The dedicated worker account supplies WISHCLAW_PRICE_DATABASE_URL securely.
+CRON_TZ=America/Los_Angeles
+0 0 * * * cd /srv/wishclaw && /usr/bin/node ops/update-prices.js

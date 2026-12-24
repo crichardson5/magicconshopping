@@ -70,6 +70,10 @@
       <p id="authNotice" class="notice" role="status" aria-live="polite"></p>
     </div>
     <div id="app" hidden>
+    <div class="welcome">
+      <span id="greeting"></span>
+      <button type="button" id="shopMode" aria-pressed="false">Shopping mode</button>
+    </div>
     <div id="demo" hidden class="list-panel">Practice table · Disposable demo with sample prices. Open a second tab as <a href="?shopper=2" target="_blank">River</a>.</div>
       <section
         id="displayNameSetup"
@@ -116,7 +120,7 @@
     </div>
     <div id="offlineNote" role="status"></div>
     <div id="outbox" aria-live="polite"></div>
-    <div class="list-panel">
+    <div class="list-panel" id="listsPanel">
       <h2 style="margin-top:0">Shared lists</h2>
       <div class="controls"><button id="createList" type="button">+ Create List</button><select id="activeList" aria-label="Select shared list"><option>Loading lists…</option></select></div>
       <div class="list-actions"><button id="removeList" type="button" class="danger" hidden>Delete selected list</button><span class="list-note">Everyone sees every shared list and items marked off sync for all users. Create lists from scratch, pasted decklists or JSON.</span></div>
@@ -132,7 +136,7 @@
       </div>
       <div class="controls">
         <label>Priority <select id="priorityFilter"><option value="">All priorities</option></select></label>
-        <input id="search" aria-label="Search cards or notes" type="search" placeholder="Search cards or notes">
+        <input id="search" aria-label="Search cards or notes" type="search" placeholder="Search cards, printings or notes">
         <label class="sort-control">Sort cards
           <select id="sortOrder">
             <option value="priority">Priority</option>
@@ -145,13 +149,20 @@
           </select>
         </label>
         <button id="load">Update Prices and Color Identity</button>
+        <small id="priceTime"></small>
 
       </div>
       <div class="muted" id="status" role="status">Sign in to load shared lists.</div>
     </div>
     <section>
       <h2 id="listHeading">Card checklist <span id="cardCount" class="section-count">(0 cards)</span></h2>
-      <button id="addCard" type="button" disabled>+ Add Card</button>
+      <div class="viewbar">
+        <div class="density" role="group" aria-label="List view">
+          <button id="compact" type="button" aria-pressed="false">Compact</button>
+          <button id="expanded" type="button" aria-pressed="true">Expanded</button>
+        </div>
+        <button id="addCard" type="button" disabled>+ Add Card</button>
+      </div>
       <p id="emptyCards" role="status" hidden class="muted"></p>
       <div id="cardTable" class="card-table-wrap" hidden>
       <table>
@@ -159,11 +170,11 @@
           <tr>
             <th>✓</th>
             <th>Qty</th>
-            <th>Card Name / Notes</th>
+            <th>Card and printing</th>
             <th>Deck</th>
             <th>Color Identity</th>
             <th>Scryfall USD</th>
-            <th>Actions</th>
+            <th class="actions">Actions</th>
           </tr>
         </thead>
         <tbody id="cardRows">
@@ -199,6 +210,16 @@
     </div>
     <div id="signedInPanel" class="auth-controls" hidden><span id="accountName"></span><button id="signOut" class="secondary" type="button">Sign out</button></div>
     <footer>Wishclaw ve1.1.0. 2026 Caleb Richardson. All rights reserved.</footer>
+    <dialog id="previewDialog" aria-labelledby="previewTitle">
+      <div class="previewHeading">
+        <h2 id="previewTitle"></h2>
+        <button type="button" class="secondary" id="closePreview" aria-label="Close preview">✕</button>
+      </div>
+      <div id="previewImage" aria-live="polite"></div>
+      <button type="button" id="flip" hidden>Flip card</button>
+      <p id="previewPrinting"></p>
+      <p id="previewDetails"></p>
+    </dialog>
     <dialog id="buyDialog" aria-labelledby="buyTitle">
       <form id="buyForm">
         <h2 id="buyTitle"></h2>
