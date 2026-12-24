@@ -1,0 +1,53 @@
+name: Wishclaw nightly prices
+
+on:
+  schedule:
+    - cron: '0 0 * * *'
+      timezone: America/Los_Angeles
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Check permissions only, or refresh today's outstanding quotes
+        required: true
+        type: choice
+        default: check
+        options:
+          - check
+          - refresh
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wishclaw-nightly-prices
+  cancel-in-progress: false
+
+jobs:
+  prices:
+    # A missing or disabled repository variable prevents even credential access.
+    if: >-
+      github.repository == 'crichardson5/magicconshopping' &&
+      github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.mode == 'check' &&
+        contains(fromJSON('["check","enabled"]'), vars.WISHCLAW_PRICING)) ||
+       (vars.WISHCLAW_PRICING == 'enabled' &&
+        (github.event_name == 'schedule' ||
+          (github.event_name == 'workflow_dispatch' && inputs.mode == 'refresh'))))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: wishclaw-pricing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install locked dependencies
+        run: npm ci --include=dev --ignore-scripts --no-audit --no-fund
+      - name: Check restricted access or refresh prices
+        env:
+          WISHCLAW_PRICE_DATABASE_URL: ${{ secrets.WISHCLAW_PRICE_DATABASE_URL }}
+          MODE: ${{ github.event_name == 'schedule' && 'refresh' || inputs.mode }}
+        run: node ops/update-prices.js "$MODE"

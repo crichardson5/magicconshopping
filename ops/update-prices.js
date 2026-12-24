@@ -39,23 +39,96 @@ async function request(url) {
   return response.json();
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const connectionString = process.env.WISHCLAW_PRICE_DATABASE_URL;
-  if (!connectionString) throw Error('Missing restricted price database connection.');
-  const client = new Client({ connectionString, connectionTimeoutMillis: 15000 });
+// Only the CLI handles credentials. A session pooler on 5432 supports the
+// advisory lock, unlike a transaction pooler. Never log URL parsing errors.
+export function connectionOptions(value) {
+  try {
+    const url = new URL(value);
+    const pooler =
+      /^[a-z0-9-]+\.pooler\.supabase\.com$/.test(url.hostname) &&
+      /^price_worker\.[a-z0-9]+$/.test(url.username);
+    const direct = /^db\.[a-z0-9]+\.supabase\.co$/.test(url.hostname) && url.username === 'price_worker';
+    if (
+      !['postgres:', 'postgresql:'].includes(url.protocol) ||
+      !(pooler || direct) ||
+      !url.password ||
+      (url.port && url.port !== '5432') ||
+      url.pathname !== '/postgres' ||
+      url.hash ||
+      url.search !== '?sslmode=verify-full'
+    )
+      return null;
+    return {
+      host: url.hostname,
+      port: 5432,
+      database: 'postgres',
+      user: url.username,
+      password: decodeURIComponent(url.password),
+      ssl: { rejectUnauthorized: true },
+      connectionTimeoutMillis: 15000,
+      query_timeout: 30000,
+      application_name: 'wishclaw-prices',
+    };
+  } catch {
+    return null;
+  }
+}
+
+// Metadata only. Fail closed before calling either security definer function.
+export async function verifyAccess(client) {
+  const { rows } = await client.query(`
+    select current_user = 'price_worker'
+      and not (r.rolsuper or r.rolbypassrls or r.rolcreaterole or r.rolcreatedb or r.rolreplication)
+      and not exists (select from pg_catalog.pg_auth_members where member=r.oid)
+      and has_schema_privilege('wishclaw_prices','usage')
+      and has_function_privilege('wishclaw_prices.candidates()','execute')
+      and has_function_privilege('wishclaw_prices.quote(uuid,uuid,timestamptz,timestamptz,numeric)','execute')
+      and not exists (
+        select from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid=c.relnamespace
+        where n.nspname in ('public','auth') and c.relkind in ('r','p','v','m','f')
+          and (has_any_column_privilege(c.oid,'SELECT,INSERT,UPDATE,REFERENCES')
+            or has_table_privilege(c.oid,'DELETE,TRUNCATE,TRIGGER'))
+      ) as permitted
+    from pg_catalog.pg_roles r where r.rolname=current_user
+  `);
+  if (rows[0]?.permitted !== true) throw Error('Unsafe pricing role');
+}
+
+export async function execute(client, mode, lookup = request) {
+  if (!['check', 'refresh'].includes(mode)) throw Error('Unknown mode');
+  await verifyAccess(client);
+  return mode === 'check' ? { checked: true } : runNightly(client, lookup);
+}
+
+async function main() {
+  const config = connectionOptions(process.env.WISHCLAW_PRICE_DATABASE_URL);
+  if (!config) {
+    console.error('Missing or invalid restricted pricing URL. Check the environment secret and TLS mode.');
+    process.exitCode = 1;
+    return;
+  }
+  const client = new Client(config);
+  client.on('error', () => {
+    console.error('Pricing connection lost.');
+    process.exitCode = 1;
+  });
   try {
     await client.connect();
-    const report = await runNightly(client, request);
+    const report = await execute(client, process.argv[2]);
     console.log(JSON.stringify(report));
-    if (report.failed) process.exitCode = 1;
-  } catch (error) {
-    console.error(
-      error.status === 429
-        ? 'Rate limited. Retry later.'
-        : 'Price worker failed. Check connectivity and grants.',
-    );
-    process.exitCode = 1;
+    if (report.failed || report.busy) process.exitCode = 1;
   } finally {
     await client.end();
   }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((error) => {
+    console.error(
+      error.status === 429
+        ? 'Rate limited. Retry later.'
+        : 'Price worker failed. Check mode, connectivity and grants.',
+    );
+    process.exitCode = 1;
+  });
 }

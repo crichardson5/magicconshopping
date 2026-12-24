@@ -32,6 +32,8 @@ All Lists reads authorized items and shared history in one security-invoker snap
 
 ### Nightly refresh
 
+For the GitHub Actions rollout, follow [Phase 3.1](PHASE31.md). The Cronie template below is an alternative. Use only one scheduler.
+
 The proposed time is **midnight America/Los_Angeles** every day, including daylight saving changes. Keep the timezone in the candidate query and [Cronie template](ops/prices.cron.example) identical. This is a start time. Completion depends on list size and provider availability. The template needs an always-on host supporting CRON_TZ and a user crontab. Static Vercel hosting alone does not execute it.
 
 Use a dedicated login without inherited table access, elevated roles or RLS bypass. After checking effective permissions in staging, the intended application grants are
@@ -44,7 +46,7 @@ grant execute on function wishclaw_prices.candidates(),
 
 Use an isolated checkout on the approved host. Install Node 24 and `npm ci --include=dev` for the locked pg dependency. Supply WISHCLAW_PRICE_DATABASE_URL through the runner's protected environment with verified TLS and a direct or session-mode PostgreSQL connection. The advisory lock requires one session. Keep credentials out of the browser, crontab, logs and repository. Check paths and environment injection before installing the template. No public worker endpoint is needed.
 
-Run `node ops/update-prices.js` in staging. Verify totals across lists and immediate retry behavior. The worker checks all card rows, including purchased ones, that lack a successful quote since local midnight. It only sends printing identifiers or card search terms to Scryfall. It uses paced requests, keeps old estimates when unavailable, stops on rate limiting, and compares the item version and previous quote time before writing. It cannot update paid fields through the two functions. Successful rows are skipped on same-day retries. A manual successful check also counts. Monitor completion, exit status, unavailable counts and failures. Retry after resolving faults or waiting out rate limits. A missed cron run requires a manual catch-up or the next scheduled run.
+Run `node ops/update-prices.js check` and then `node ops/update-prices.js refresh` in staging. Verify totals across lists and immediate retry behavior. The worker checks all card rows, including purchased ones, that lack a successful quote since local midnight. It only sends printing identifiers or card search terms to Scryfall. It uses paced requests, keeps old estimates when unavailable, stops on rate limiting, and compares the item version and previous quote time before writing. It cannot update paid fields through the two functions. Successful rows are skipped on same-day retries. A manual successful check also counts. Monitor completion, exit status, unavailable counts and failures. Retry after resolving faults or waiting out rate limits. A missed cron run requires a manual catch-up or the next scheduled run.
 
 ## Recovery
 
