@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { database, alice } from './database.js';
 import { updatePrices, matchesCard } from '../modules/pricing.js';
-import { execute, runNightly } from '../ops/update-prices.js';
+import { refreshDaily } from '../modules/daily-prices.js';
 import { readFileSync } from 'node:fs';
 
 const print = {
@@ -14,7 +14,7 @@ const print = {
   prices: { usd: '1.25', usd_foil: '4.20', usd_etched: '7.80' },
 };
 
-test('scheduled quotes across lists, permissions, receipt safety and offline versions', async (t) => {
+test('login quotes across lists, permissions, receipt safety and offline versions', async (t) => {
   const db = await database();
   t.after(() => db.close());
   const query = async (sql, ...args) => (await db.query(sql, args)).rows[0]?.v;
@@ -32,27 +32,29 @@ test('scheduled quotes across lists, permissions, receipt safety and offline ver
   const before = await all();
   assert.equal(before.items.length, 3);
   assert.equal(before.history.length, 1);
-  await assert.rejects(db.query('select * from wishclaw_prices.candidates()'), /permission denied/);
+  const rpc = ({ p_action, p_token, p_quote }) =>
+    query('select daily_prices($1,$2,$3) v', p_action, p_token, p_quote ? JSON.stringify(p_quote) : null);
+  const start = () => rpc({ p_action: 'start', p_token: crypto.randomUUID() });
+  const run = (request) => refreshDaily({ rpc, request, active: () => true, onQuote: () => {} });
+  await assert.rejects(db.query('select * from wishclaw_sync.daily_lease'), /permission denied/);
   await db.exec("set demo.uid='cccccccc-cccc-cccc-cccc-cccccccccccc'");
   assert.deepEqual(await all(), { items: [], history: [] });
+  await assert.rejects(start(), /Membership/);
   await db.exec('reset role;set role anon');
   await assert.rejects(all(), /permission denied/);
+  await assert.rejects(start(), /permission denied/);
   await db.exec('reset role');
-  await db.exec(readFileSync('sql/phase3.sql', 'utf8'));
+  await db.exec(readFileSync('sql/phase32.sql', 'utf8'));
   // Simulate two old successful checks just before the current local midnight.
   await db.exec(`alter table shopping_list_items disable trigger magiccon_touch_items;
     update shopping_list_items set estimated_price=11.99,price_checked_at=
       (date_trunc('day',now() at time zone 'America/Los_Angeles') at time zone 'America/Los_Angeles') - interval '1 second'
       where finish in ('foil','nonfoil');
     alter table shopping_list_items enable trigger magiccon_touch_items;`);
-  await db.exec(readFileSync('sql/phase31_price_worker.sql', 'utf8'));
-  await db.exec('set role price_worker');
-  assert.deepEqual(await execute(db, 'check', () => assert.fail()), { checked: true });
-  await assert.rejects(db.query('select price_paid from shopping_list_items'), /permission denied/);
-  const stale = (await db.query('select * from wishclaw_prices.candidates()')).rows[0];
+  await db.exec(`set demo.uid='${alice}';set role authenticated`);
   assert.equal(
     (
-      await runNightly(db, async () => {
+      await run(async () => {
         throw Error('network');
       })
     ).failed,
@@ -60,23 +62,13 @@ test('scheduled quotes across lists, permissions, receipt safety and offline ver
   );
   await db.exec('reset role');
   assert.equal(await query('select count(*)::int v from shopping_list_items where estimated_price=11.99'), 2);
-  await db.exec('set role price_worker');
-  const report = await execute(db, 'refresh', async (url) => {
+  await db.exec('set role authenticated');
+  const report = await run(async (url) => {
     assert.equal(url, 'https://api.scryfall.com/cards/tst/1');
     return print;
   });
   assert.deepEqual(report, { updated: 3, unavailable: 0, failed: 0 });
-  assert.equal(
-    await query(
-      'select wishclaw_prices.quote($1,$2,$3,$4,1) v',
-      stale.id,
-      stale.list_id,
-      stale.updated_at,
-      stale.price_checked_at,
-    ),
-    false,
-  );
-  assert.deepEqual(await runNightly(db, async () => assert.fail()), {
+  assert.deepEqual(await run(async () => assert.fail()), {
     updated: 0,
     unavailable: 0,
     failed: 0,
@@ -168,4 +160,69 @@ test('search pricing handles pages, duplicate rows, unavailable finishes, failur
     },
   });
   assert.equal(result.length, 2);
+});
+
+test('lease ownership, interrupted pricing, stale saves, cooldown and manual quote races', async (t) => {
+  const db = await database();
+  t.after(() => db.close());
+  const rpc = async ({ p_action, p_token, p_quote }) =>
+    (
+      await db.query('select daily_prices($1,$2,$3) v', [
+        p_action,
+        p_token,
+        p_quote ? JSON.stringify(p_quote) : null,
+      ])
+    ).rows[0].v;
+  const expire = () =>
+    db.exec(
+      "reset role;update wishclaw_sync.daily_lease set expires=now()-interval '1 second';set role authenticated",
+    );
+  await db.exec(`select create_shopping_list('Test','[{"name":"Island"},{"name":"Forest"}]')`);
+  const token = crypto.randomUUID(),
+    other = crypto.randomUUID();
+  const call = (p_action, p_token = token, p_quote = null) => rpc({ p_action, p_token, p_quote });
+  const { cards } = await call('start');
+  assert.equal(cards.length, 2);
+  assert.equal((await call('renew', other)).status, 'expired');
+  await db.exec(`set demo.uid='bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'`);
+  assert.equal((await call('release')).status, 'expired');
+  await db.exec(`set demo.uid='${alice}'`);
+  const first = { ...cards[0], price: 1.23 };
+  await assert.rejects(call('save', token, { ...first, price: -1 }), /Invalid price/);
+  assert.ok((await call('save', token, first)).checked);
+  await expire();
+  const second = { ...cards[1], price: 2.34 };
+  assert.equal((await call('save', token, second)).status, 'expired');
+  assert.deepEqual((await call('start', other)).cards, [cards[1]]);
+  assert.equal((await call('release')).status, 'expired');
+  await call('release', other);
+  const run = (args) => refreshDaily({ rpc, active: () => true, onQuote: () => assert.fail(), ...args });
+  await assert.rejects(
+    run({
+      request: async () => {
+        throw Object.assign(Error('rate limited'), { status: 429 });
+      },
+    }),
+    /rate limited/,
+  );
+  assert.equal((await call('start')).status, 'busy');
+  await expire();
+  let active = true;
+  await run({
+    active: () => active,
+    request: async () => {
+      active = false;
+      return { data: [{ ...print, name: second.item_name }] };
+    },
+  });
+  assert.deepEqual((await call('start')).cards, [cards[1]]);
+  await db.query('update shopping_list_items set estimated_price=7 where id=$1', [second.id]);
+  assert.equal((await call('save', token, second)).checked, null);
+  assert.equal(
+    Number(
+      (await db.query('select estimated_price from shopping_list_items where id=$1', [second.id])).rows[0]
+        .estimated_price,
+    ),
+    7,
+  );
 });

@@ -1,6 +1,6 @@
 // Only cache allowlisted, public, static dependencies. Never intercept auth,
 // database requests, user content or Scryfall lookups.
-const version = 'wishclaw-shell-3.1';
+const version = 'wishclaw-shell-3.2';
 const shell = [
   './index.html',
   './styles.css',
@@ -17,6 +17,7 @@ const shell = [
     'shopping',
     'scryfall',
     'pricing',
+    'daily-prices',
     'artwork',
   ].map((name) => './modules/' + name + '.js'),
 ].map((path) => new URL(path, self.registration.scope).href);

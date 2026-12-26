@@ -6,7 +6,7 @@ export function preference(card) {
     card.finish?.toLowerCase() ||
     ['confetti', 'nonfoil', 'etched', 'foil'].find((f) => notes.includes(f)) ||
     '';
-  const secret = card.secret_lair ?? /\b(secret lair|sld)\b/.test(notes);
+  const secret = /\b(secret lair|sld)\b/.test(notes);
   return { finish, set: card.set_code?.toLowerCase() || (secret && !card.scryfall_id ? 'sld' : '') };
 }
 
@@ -55,7 +55,7 @@ function groups(cards) {
   return jobs.values();
 }
 
-// One implementation for manual refresh and the unattended worker. Require
+// One implementation for manual and on-open refresh. Require
 // a complete search before selecting the cheapest eligible paper printing.
 export async function updatePrices(cards, { request, save, active = () => true, progress = () => {} }) {
   let updated = 0,

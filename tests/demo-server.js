@@ -19,6 +19,19 @@ await db.query("select create_shopping_list('MagicCon weekend',$1)", [JSON.strin
 await db.exec(`update shopping_list_items set estimated_price=12;
 update shopping_list_items set purchased=true,price_paid=3,vendor='Table 12' where item_name='Counterspell';
 select create_shopping_list('Trade binder','[{"name":"Island","qty":4}]');`);
+// The private review demo also rehearses the merge with synthetic data.
+if (process.argv.includes('--review')) {
+  await db.query(`select create_shopping_list('Sophie''s List', $1)`, [JSON.stringify([cards[0]])]);
+  await db.query(`select create_shopping_list('Sophie''s MagicCon List', $1)`, [
+    JSON.stringify(cards.slice(1, 3)),
+  ]);
+  await db.exec(`update shopping_list_items set estimated_price=6,
+    purchased=(item_name='Path to Exile'),price_paid=case when item_name='Path to Exile' then 4 end
+    where list_id in (select id from shopping_lists where name like 'Sophie%'); reset role;`);
+  await db.exec(await readFile('sql/merge_sophie_lists.sql', 'utf8'));
+  await db.exec('set role authenticated');
+}
+const port = process.argv.slice(2).find((arg) => /^\d+$/.test(arg));
 function art(number, back = false) {
   const src = '/sample/art/' + number + (back ? '-back' : '') + '.svg';
   return { small: src, normal: src };
@@ -49,6 +62,7 @@ async function run(tx, { user, rpc, args, table, action, filters, values, single
     const params = new Map([
       ['shopping_snapshot', ['p_list_id']],
       ['all_shopping_snapshot', []],
+      ['daily_prices', ['p_action', 'p_token', 'p_quote']],
       ['shop_purchase', ['p_actor', 'p_operation', 'p_request']],
       ['create_shopping_list', ['p_name', 'p_cards']],
       ['add_shopping_list_item', ['p_list_id', 'p_card', 'p_merge']],
@@ -176,6 +190,4 @@ createServer(async (req, res) => {
     res.statusCode = 400;
     json({ error: { message: e.message } });
   }
-}).listen(Number(process.argv[2] || 3000), process.argv[2] ? '127.0.0.1' : '0.0.0.0', () =>
-  console.log('Demo ready'),
-);
+}).listen(Number(port || 3000), port ? '127.0.0.1' : '0.0.0.0', () => console.log('Demo ready'));

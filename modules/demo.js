@@ -17,6 +17,14 @@ export function demo() {
         method: 'POST',
         body: JSON.stringify({ ...request, user: user.id }),
       }).then((r) => r.json());
+      if (request.rpc === 'daily_prices') {
+        if (result.data?.checked) {
+          const { id, list_id, updated_at } = request.args.p_quote;
+          bus.postMessage({ table: 'shopping_list_items', eventType: 'UPDATE',
+            new: { id, list_id, updated_at, price_checked_at: result.data.checked } });
+        }
+        return result;
+      }
       if (!result.error && (request.action || (request.rpc && !['shopping_snapshot','all_shopping_snapshot'].includes(request.rpc))))
         bus.postMessage(request.table || (request.rpc==='shop_purchase' ? 'shopping_list_items' : 'shopping_lists'));
       return result;
@@ -84,7 +92,7 @@ export function demo() {
           return this;
         },
         subscribe(fn) {
-          bus.onmessage = (e) => callbacks[e.data]?.();
+          bus.onmessage = (e) => callbacks[e.data.table || e.data]?.(e.data);
           window.addEventListener('offline', () => fn('CLOSED'));
           fn('SUBSCRIBED');
         },

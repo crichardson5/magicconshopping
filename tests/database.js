@@ -25,6 +25,7 @@ export async function initialize(db) {
     'phase2_defaults',
     'phase2_shopping',
     'phase3',
+    'phase32',
   ])
     await db.exec(
       readFileSync('sql/' + file + '.sql', 'utf8').replace('CREATE EXTENSION IF NOT EXISTS pgcrypto;', ''),

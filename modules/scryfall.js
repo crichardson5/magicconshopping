@@ -3,9 +3,10 @@ let tail = Promise.resolve();
 let nextRequestAt = 0;
 const cache = new Map();
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
-export async function request(path, options = {}) {
+export async function request(path, options = {}, active = () => true) {
   const task = tail.then(async () => {
     await delay(Math.max(0, nextRequestAt - Date.now()));
+    if(!active())throw Error('Cancelled');
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 20000);
     try {
