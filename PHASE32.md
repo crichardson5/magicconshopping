@@ -1,0 +1,35 @@
+# Phase 3.2 · Sign-in pricing and Sophie's lists
+
+**Owner review only.** The client release, database migration and one-time list merge require explicit production approval. The merge runs separately from the application.
+
+## What shoppers will see
+
+- After verifying membership on sign-in or session restore, Wishclaw checks for stale cards across all shared lists in the background. Returning to the foreground, reconnecting and pressing **Refresh** also check for unfinished work. If nobody opens Wishclaw, no pricing requests run.
+- A successful check counts until the next midnight in America/Los_Angeles, including daylight saving changes. The database clock determines the date. New cards without a check are eligible immediately on the next pass. Manual **Update Prices and Color Identity** can still recheck a single list at any time.
+- A shared 90-second lease prevents competing automatic runs. A busy browser retries once after 92 seconds while online and visible. Closing a browser can leave the lease alive until expiration. Progress and failures are shown near the list controls. **Latest price check** gives the newest successful timestamp in the current view. A list can still contain older estimates.
+- The browser uses the existing paced Scryfall queue. Lookups send printing identifiers or card queries. Rate limiting stops the pass and triggers a 30-second shared cooldown. Missing quotes keep their previous values. Another visit can retry failures. Large collections can take several visits, especially on mobile when a browser suspends a tab.
+- Only estimates and quote times change automatically, including estimates on retained purchased cards. Receipts and amounts paid stay intact. Each write checks membership, row visibility, both IDs, item version and previous quote time. The new RPC uses caller permissions. Only the private lease helper runs as its owner.
+
+## Review with synthetic data
+
+Use the private Cloud preview or run `npm ci` with Node 24 and `npm run demo -- 3195` locally. Open http://127.0.0.1:3195/ in a fresh profile. Stop this server before running tests. The Node demo uses disposable PGlite, mock users, sample artwork and synthetic prices. Only the existing production hostnames can select the real backend. A static hosting preview lacks the demo API.
+
+- [ ] Open **Trade binder**. Island should reach $1.25 even if another list was active at sign-in. Reload and check the quote time stays the same. To try another fresh quote, add an unpriced sample card and reopen the app.
+- [ ] Open the same link with `?shopper=2` for River. Compare estimates, then use manual pricing on MagicCon weekend and confirm the $3 paid for Counterspell is unchanged.
+- [ ] Select **Sophie's List**. The demo keeps Sol Ring and brings over Lightning Bolt. Path to Exile was purchased on **Sophie's MagicCon List** and appears under that name in shared history only for that transaction. These examples are invented. Real list contents have not been inspected.
+- [ ] Test offline purchases, reconnect, undo, priority changes and list switching during a check. Verify the installed shell updates to 3.2 without clearing local queues.
+- [ ] Run `npm test` with Chromium at /usr/bin/chromium or set CHROMIUM. Tests use ports 3195–3198. Follow the [disposable PostgreSQL instructions](PHASE1.md#automated-verification) for `tests/concurrency.js`. Never run that harness on a populated database. In staging, also verify hosted session expiry, row-level security, actual Realtime events, slow connections, Scryfall responses and physical phones.
+
+## Release after approval
+
+1. Verify the reviewed commit, schema, trigger order, RLS and grants against the deployed Phase 3 definitions. Save definitions and a recoverable database backup. Check the previous automation is inactive. This change removes its workflow, runner, cron example and setup instructions. No new credentials or hosting settings are needed.
+2. As the trusted items owner with authority to retire the old role, apply only [phase32.sql](sql/phase32.sql). The transaction removes the disabled worker role and two legacy functions, creates a private lease and grants members access through the new API. Keep wishclaw_sync outside exposed schemas. Unexpected role privileges, a login-enabled role or remaining dependencies require investigation. Stop on errors. Do not replay the historical migrations or use cascading drops.
+3. Separately authorize [merge_sophie_lists.sql](sql/merge_sophie_lists.sql) with the owner. Have shoppers sync pending purchases and pause edits. Confirm the backups cover both lists, history, purchase operations and restore receipts. Review the names and expected owner before running the script once as the trusted owner. It briefly locks writes to all lists and items and aborts after five seconds of lock contention. It accepts case differences, surrounding spaces and typographic apostrophes. It requires a unique destination and a common owner, refuses ambiguous names, missing purchase history and a combined list over the 500-entry restore limit, and does nothing when the source is absent.
+4. The merge appends outstanding rows in source order, including the remainder of partial purchases. It preserves separate requests for identical printings, their quantities, priorities, identifiers, notes and estimates. It redirects restore receipts and transfers the default when applicable. Deleting the source discards its purchased rows and ends their active undo window. Durable purchase records keep the original list name and continue to count once. Existing destination purchases remain. The hosted JSON import template is independent and unchanged.
+5. Verify the destination, outstanding quantities, receipt history, default and spending against the approved pre-merge inventory. Reopen devices and review any conflicting offline operations individually. Once approved for release, merge the reviewed branch, verify the deployed shell and monitor initial sign-ins. No pricing job needs activation.
+
+## Recovery
+
+- Roll back a failed SQL transaction. If the merge times out, recheck queued purchases and retry during a quiet period. If it reports a missing source on the first attempt, verify the names before considering it complete.
+- To pause automatic pricing, revoke execute on public.daily_prices(text,uuid,jsonb) from authenticated under change approval. Restore the previous client with a new service worker cache version. Preserve browser storage, historical timestamps, purchase operations and receipts. Keep retired automation disabled. Once all clients are compatible, the new function, private helper and lease table can be retired in dependency order under separate approval.
+- A committed merge cannot be undone by reverting the client. Restore the backup in isolation, compare by item UUID and ledger ID, reconcile later purchases and edits, then review a targeted recovery of the original lists, default and receipt mappings. Avoid re-importing paid rows as new purchases. For incorrect quotes recover only affected estimates after checking for newer changes.

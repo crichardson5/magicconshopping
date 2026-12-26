@@ -44,6 +44,9 @@ export function outbox(account) {
 }
 export async function installShell() {
   if (!navigator.serviceWorker) throw Error('Service workers unavailable');
+  // A browser reopening the cached shell while offline can reject registration
+  // before reconnect. Use the active controller that served this navigation.
+  if (!navigator.onLine && navigator.serviceWorker.controller) return;
   const registration = await navigator.serviceWorker.register('./sw.js');
   if (registration.installing) {
     const worker = registration.installing;

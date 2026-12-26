@@ -1,3 +1,4 @@
+import {refreshDaily} from './modules/daily-prices.js';
 import {artSession, closeArt, showArt, watchArt} from './modules/artwork.js';
 import {cache,outbox,installShell} from './modules/offline.js';
 import {request as scryfallRequest} from './modules/scryfall.js';
@@ -537,10 +538,14 @@ function render() {
     ).join('');
   
   watchArt(items);
-  const latest=items.reduce((time,i)=>Math.max(time,Date.parse(i.price_checked_at)||0),0);
-  $('priceTime').textContent=latest?'Latest price check · '+new Date(latest).toLocaleString():'Prices not checked yet';
+  updatePriceTime();
   filterCards();
   totals();
+}
+
+function updatePriceTime(){
+  const latest=items.reduce((time,i)=>Math.max(time,Date.parse(i.price_checked_at)||0),0);
+  $('priceTime').textContent=latest?'Latest price check · '+new Date(latest).toLocaleString():'Prices not checked yet';
 }
 
 function filterCards() {
@@ -658,7 +663,68 @@ async function patchItem(id, changes) {
   }
 }
 
-async function refresh(){
+// Daily pricing is independent of the current list and the shopping outbox.
+let dailyRun, dailyRetry;
+function stopDaily(){
+  clearTimeout(dailyRetry);
+  dailyRun = null;
+  $('priceActivity').textContent = '';
+}
+function startDaily(retry = true){
+  if(dailyRun || syncing || !authorized() || !online() || document.hidden)return;
+  clearTimeout(dailyRetry);
+  const epoch=generation;
+  const run=dailyRun={};
+  const current=()=>epoch===generation && dailyRun===run && online() && authorized();
+  const show=text=>{if(current())$('priceActivity').textContent=text;};
+  const rpc=async args=>{
+    if(epoch!==generation || !authorized() || !online())throw Error('Session ended');
+    const query=supabase.rpc('daily_prices',args);
+    const {data,error}=await (query.abortSignal ? query.abortSignal(AbortSignal.timeout(20000)) : query);
+    if(error)throw error;
+    return data;
+  };
+  refreshDaily({
+    rpc, active:current,
+    request:(url,valid)=>scryfallRequest(url.slice('https://api.scryfall.com/'.length),{},valid),
+    progress:(done,total)=>show('Refreshing prices across lists · '+done+' of '+total),
+    onQuote(card,price,checked){
+      const apply=rows=>{
+        const row=rows?.find(i=>i.id===card.id && i.list_id===card.list_id);
+        if(!row || row.updated_at!==card.updated_at || row.price_checked_at!==card.price_checked_at)return;
+        row.estimated_price=price;
+        row.price_checked_at=checked;
+        return true;
+      };
+      if(apply(items)){
+        const cell=$('cardRows').querySelector('[data-id="'+card.id+'"] .estimate');
+        if(cell)cell.textContent=money(price);
+        updatePriceTime();
+        totals();
+      }
+      apply(saved.rows[card.list_id]);
+      run.changed=true;
+    }
+  }).then(report=>{
+    if(!current() || !report)return;
+    if(report.busy){
+      show(retry?'Price check deferred · retrying shortly.':'');
+      if(retry)dailyRetry=setTimeout(()=>startDaily(false),92000);
+    }else if(report.failed || report.unavailable){
+      show('Prices · '+report.updated+' updated, '+report.unavailable+' unavailable, '+report.failed+' failed. Previous estimates kept.');
+    }else show(report.updated?'Prices updated across lists · '+report.updated:'');
+  }).catch(error=>show(error.status===429?'Scryfall rate limit reached. Retry later.':'Price refresh interrupted. Reopen to retry.'))
+  .finally(()=>{
+    if(dailyRun!==run)return;
+    if(run.changed && current()){
+      persist();
+      if($('sortOrder').value.startsWith('price-'))render();
+    }
+    dailyRun=null;
+  });
+}
+
+async function refresh(checkPrices=false){
   if(!user || Date.now()>=expires)return;
   const epoch=generation;
   if(!saved || !navigator.onLine){syncPanel();render();return;}
@@ -681,6 +747,7 @@ async function refresh(){
     saved.profiles=[...profiles];
     if(ready)preload().catch(()=>{if(epoch===generation)cacheWarning='Unable to cache every list.';});
     await drain();
+    if(checkPrices && epoch===generation)startDaily();
   }catch(e){
     if(epoch!==generation)return;
     verified=false;
@@ -697,10 +764,27 @@ function realtime() {
   connected=false;
   if(channel) supabase.removeChannel(channel);
   const stream=channel=supabase.channel('shopping-change-'+user.id+'-'+Date.now());
+  let priceReload;
   for(const table of ['wishclaw_profiles','shopping_list_items','shopping_lists']){
-    stream.on('postgres_changes',{event:'*',schema:'public',table},()=>{
+    stream.on('postgres_changes',{event:'*',schema:'public',table},event=>{
       if(channel!==stream || !navigator.onLine)return;
-      if(table==='shopping_list_items') loadItems(); else refresh();
+      if(table!=='shopping_list_items'){refresh();return;}
+      // Price-only changes retain the purchase version. Coalesce their full
+      // snapshots while letting purchases, edits and deletions through at once.
+      const row=event?.new;
+      if(event?.eventType==='UPDATE' && row?.price_checked_at && row.updated_at){
+        const prior=saved?.rows[row.list_id]?.find(i=>i.id===row.id);
+        if(prior && prior.updated_at===row.updated_at){
+          if(!priceReload)priceReload=setTimeout(()=>{
+            priceReload=null;
+            if(channel===stream && online() && authorized())loadItems();
+          },5000);
+          return;
+        }
+      }
+      clearTimeout(priceReload);
+      priceReload=null;
+      loadItems();
     });
   }
   stream.subscribe(status=>{
@@ -711,10 +795,11 @@ function realtime() {
   });
 }
 $('refresh').onclick=async()=>{
-  await refresh();
+  await refresh(true);
   if(verified && !connected)realtime();
 };
 window.addEventListener('offline',()=>{
+  stopDaily();
   verified=connected=false;
   ++itemRequest;++listRequest;
   if(approved){syncPanel();render();}
@@ -737,6 +822,7 @@ async function handleSession(session) {
     expiryTimer=setTimeout(()=>handleSession(session),Math.min(2147483647,expires-Date.now()));
   }
   if(user?.id===next?.id && next)return;
+  stopDaily();
   const epoch=++generation;
   const cleanup=user ? cache(user.id,null).catch(()=>{}) : null;
   artSession(next?.id);
@@ -788,7 +874,7 @@ async function handleSession(session) {
     syncPanel();
     return;
   }
-  await refresh();
+  await refresh(true);
   if(epoch===generation && approved)realtime();
 }
 $('authForm').addEventListener('submit', async e => {
@@ -1089,6 +1175,7 @@ async function loadPrices() {
   if(syncing || !ready || !online() || combined() || hasPending())return;
   const token=selection, list=activeId, epoch=generation;
   const active=()=>token===selection && epoch===generation && activeId===list && online();
+  stopDaily();
   syncing=true;
   render();
   let result;

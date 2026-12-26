@@ -3,14 +3,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "demo": "node tests/demo-server.js",
+    "demo": "node tests/demo-server.js --review",
     "test": "node --test --test-concurrency=1 tests/*.test.js"
   },
   "devDependencies": {
-    "@actions/expressions": "0.3.62",
     "@electric-sql/pglite": "^0.6.4",
     "pg": "^8.23.1",
-    "playwright": "^1.66.1",
-    "yaml": "2.9.1"
+    "playwright": "^1.66.1"
   }
 }
